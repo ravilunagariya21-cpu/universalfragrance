@@ -56,9 +56,13 @@ function AppShell() {
   const isProductPage = location.pathname.startsWith('/product/');
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#F7F5EF] text-[#1E261B] overflow-x-clip">
-      {!isAdmin && <AnnouncementBar />}
-      {!isAdmin && <Header />}
+    <div className="min-h-screen flex flex-col bg-[#F7F5EF] text-[#1E261B] overflow-x-clip print:bg-white print:overflow-visible">
+      {!isAdmin && (
+        <div className="print:hidden">
+          <AnnouncementBar />
+          <Header />
+        </div>
+      )}
       <div className="flex-1">
         <Suspense fallback={<RouteFallback />}>
           <Routes>
@@ -77,9 +81,19 @@ function AppShell() {
           </Routes>
         </Suspense>
       </div>
-      {!isAdmin && !isProductPage && <Footer />}
-      {!isAdmin && <CartDrawer />}
-      <Toast />
+      {!isAdmin && !isProductPage && (
+        <div className="print:hidden">
+          <Footer />
+        </div>
+      )}
+      {!isAdmin && (
+        <div className="print:hidden">
+          <CartDrawer />
+        </div>
+      )}
+      <div className="print:hidden">
+        <Toast />
+      </div>
     </div>
   );
 }

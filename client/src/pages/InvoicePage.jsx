@@ -107,7 +107,10 @@ export function InvoicePage() {
       </div>
 
       {/* Commercial GST Tax Invoice Sheet */}
-      <section className="rounded-3xl bg-white border border-[#D5DEC9] p-6 sm:p-10 shadow-sm space-y-7 print:shadow-none print:border-0 print:rounded-none print:p-2">
+      <section
+        id="uf-invoice-print-root"
+        className="rounded-3xl bg-white border border-[#D5DEC9] p-6 sm:p-10 shadow-sm space-y-7 print:shadow-none print:border-0 print:rounded-none print:p-2"
+      >
         {/* Header */}
         <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-6 pb-6 border-b-2 border-[#1E261B]">
           <div className="space-y-1">
