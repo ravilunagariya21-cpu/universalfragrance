@@ -1,0 +1,183 @@
+@import "tailwindcss";
+
+:root {
+  --uf-page: #f7f5ef;
+  --uf-surface: #f7f5ef;
+  --uf-surface-soft: #fcfbf7;
+  --uf-card-cream: #ffffff;
+  --uf-sage: #9caf88;
+  --uf-champagne: #e7ede0;
+  --uf-glass: rgba(247, 245, 239, 0.92);
+  --uf-ink: #1e261b;
+  --uf-muted: #53604e;
+  --uf-line: #d5dec9;
+  --uf-accent: #e8412c;
+  --uf-accent-deep: #c93320;
+}
+
+@layer base {
+  html,
+  body {
+    font-family: 'Manrope', ui-sans-serif, system-ui, -apple-system, sans-serif;
+    scroll-behavior: smooth;
+    color: var(--uf-ink);
+    background-color: var(--uf-page);
+    overflow-x: clip;
+    max-width: 100%;
+  }
+}
+
+.font-crest {
+  font-family: 'Cormorant Garamond', Georgia, serif;
+}
+
+.store-glass {
+  background: var(--uf-glass);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+}
+
+.eyebrow {
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.26em;
+  text-transform: uppercase;
+  color: #536b43;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+@keyframes uf-marquee {
+  0% {
+    transform: translateX(0%);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+.animate-uf-marquee {
+  display: flex;
+  width: max-content;
+  animation: uf-marquee 30s linear infinite;
+}
+
+.animate-uf-marquee:hover {
+  animation-play-state: paused;
+}
+
+@keyframes uf-reels-scroll {
+  0% {
+    transform: translateX(0%);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+.animate-uf-reels {
+  display: flex;
+  width: max-content;
+  animation: uf-reels-scroll 38s linear infinite;
+}
+
+.animate-uf-reels:hover {
+  animation-play-state: paused;
+}
+
+@keyframes uf-kenburns {
+  0% {
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+  50% {
+    transform: scale(1.08) translate3d(-1.5%, -1.5%, 0);
+  }
+  100% {
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+}
+
+.animate-uf-kenburns {
+  animation: uf-kenburns 11s ease-in-out infinite;
+}
+
+@keyframes uf-title-reveal {
+  0% {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-uf-title-reveal {
+  animation: uf-title-reveal 0.55s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes uf-fade-soft {
+  0% {
+    opacity: 0.35;
+    transform: translateY(4px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-uf-fade-soft {
+  animation: uf-fade-soft 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 5mm;
+  }
+  body * {
+    visibility: hidden;
+  }
+  #uf-a4-print-root,
+  #uf-a4-print-root * {
+    visibility: visible;
+  }
+  #uf-a4-print-root {
+    position: static !important;
+    background: #ffffff !important;
+    overflow: visible !important;
+  }
+  #uf-a4-print-root .no-print {
+    display: none !important;
+  }
+  #uf-a4-print-root .uf-a4-scroll {
+    padding: 0 !important;
+    background: #ffffff !important;
+    overflow: visible !important;
+  }
+  #uf-a4-print-root .uf-a4-sheet {
+    box-shadow: none !important;
+    max-width: 100% !important;
+    width: 200mm !important;
+    padding: 0 !important;
+    grid-template-columns: 1fr 1fr !important;
+    grid-template-rows: repeat(4, 69mm) !important;
+    gap: 2.5mm !important;
+    page-break-after: always;
+  }
+  #uf-a4-print-root .uf-a4-sheet:last-child {
+    page-break-after: auto;
+  }
+  #uf-a4-print-root .uf-a4-sticker {
+    height: 69mm !important;
+    break-inside: avoid;
+  }
+}
