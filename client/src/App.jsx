@@ -35,6 +35,9 @@ const LoginPage = lazy(() =>
 const AccountPage = lazy(() =>
   import('./pages/AccountPage').then((m) => ({ default: m.AccountPage }))
 );
+const InvoicePage = lazy(() =>
+  import('./pages/InvoicePage').then((m) => ({ default: m.InvoicePage }))
+);
 const AdminPage = lazy(() =>
   import('./pages/AdminPage').then((m) => ({ default: m.AdminPage }))
 );
@@ -69,6 +72,7 @@ function AppShell() {
             <Route path="/connect" element={<ConnectPage />} />
             <Route path="/login" element={<LoginPage />} />
             <Route path="/account" element={<AccountPage />} />
+            <Route path="/invoice/:orderNumber" element={<InvoicePage />} />
             <Route path="/admin" element={<AdminPage />} />
           </Routes>
         </Suspense>

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { renderBarcodeSVG, renderQRSVG } from '../../../utils/barcodeQr';
-import { formatErpMoney, formatIST } from '../../../utils/erpHelpers';
+import { computeCommercialGst, formatErpMoney, formatIST } from '../../../utils/erpHelpers';
 
 export function ErpRestockModal({ skuItem, token, onClose, onSaved, showToast }) {
   const [type, setType] = useState('RESTOCK');
@@ -255,8 +255,17 @@ export function ErpPrintArea({ printJob, erpSettings = {} }) {
   if (printJob.type === 'invoice' && printJob.invoice) {
     const inv = printJob.invoice;
     const subtotal = (inv.items || []).reduce((s, i) => s + Number(i.qty || 0) * Number(i.price || 0), 0);
-    const discAmt = subtotal * ((inv.discountPct || 0) / 100);
-    const taxAmt = (subtotal - discAmt) * ((inv.taxPct || 0) / 100);
+    const gst = computeCommercialGst({
+      subtotal: inv.subtotal ?? subtotal,
+      discountPct: inv.discountPct || 0,
+      discountAmount: inv.discountAmount > 0 ? inv.discountAmount : null,
+      shipping: inv.shipping || 0,
+      taxPct: inv.taxPct ?? 18,
+      taxInclusive: inv.taxInclusive !== false
+    });
+    const taxableVal = inv.taxableAmount > 0 ? inv.taxableAmount : gst.taxableAmount;
+    const cgstVal = inv.cgstAmount > 0 ? inv.cgstAmount : gst.cgstAmount;
+    const sgstVal = inv.sgstAmount > 0 ? inv.sgstAmount : gst.sgstAmount;
 
     return (
       <div className="erp-print-only">
@@ -266,8 +275,9 @@ export function ErpPrintArea({ printJob, erpSettings = {} }) {
               <h2 style={{ fontSize: 20, fontWeight: 700 }}>{erpSettings.bizName || 'Universal Fragrance'}</h2>
               <p>{erpSettings.bizAddress}</p>
               <p>
+                {erpSettings.bizState ? `State: ${erpSettings.bizState} • ` : ''}
                 Phone: {erpSettings.bizPhone}{' '}
-                {erpSettings.bizTaxId ? `• GSTIN/Tax ID: ${erpSettings.bizTaxId}` : ''}
+                {erpSettings.bizTaxId ? `• GSTIN: ${erpSettings.bizTaxId}` : ''}
               </p>
             </div>
             <div style={{ textAlign: 'right' }}>
@@ -287,6 +297,12 @@ export function ErpPrintArea({ printJob, erpSettings = {} }) {
             {inv.customerPhone ? `• ${inv.customerPhone}` : ''}
             <br />
             {inv.customerAddress ? <span>{inv.customerAddress}</span> : null}
+            {(inv.upiTransactionId || inv.paymentRef) && (
+              <div style={{ marginTop: 4, fontSize: 12 }}>
+                <strong>Payment Ref / UPI Txn ID:</strong>{' '}
+                {inv.upiTransactionId || inv.paymentRef}
+              </div>
+            )}
           </div>
 
           <table className="erp-print-inv-table">
@@ -295,8 +311,9 @@ export function ErpPrintArea({ printJob, erpSettings = {} }) {
                 <th>#</th>
                 <th>Fragrance</th>
                 <th>SKU</th>
+                <th>HSN</th>
                 <th>Qty</th>
-                <th>Unit Price</th>
+                <th>Unit Rate</th>
                 <th>Total</th>
               </tr>
             </thead>
@@ -306,6 +323,7 @@ export function ErpPrintArea({ printJob, erpSettings = {} }) {
                   <td>{idx + 1}</td>
                   <td>{i.name}</td>
                   <td>{i.sku}</td>
+                  <td>3303</td>
                   <td>{i.qty}</td>
                   <td>{formatErpMoney(i.price, cur)}</td>
                   <td>{formatErpMoney(i.qty * i.price, cur)}</td>
@@ -314,34 +332,43 @@ export function ErpPrintArea({ printJob, erpSettings = {} }) {
             </tbody>
           </table>
 
-          <div style={{ maxWidth: 280, marginLeft: 'auto', fontSize: 13 }}>
+          <div style={{ maxWidth: 300, marginLeft: 'auto', fontSize: 13 }}>
             <div className="erp-summary-row">
               <span>Subtotal:</span>
-              <span>{formatErpMoney(subtotal, cur)}</span>
+              <span>{formatErpMoney(gst.subtotal, cur)}</span>
             </div>
             <div className="erp-summary-row">
-              <span>Discount ({inv.discountPct}%):</span>
-              <span>-{formatErpMoney(discAmt, cur)}</span>
-            </div>
-            <div className="erp-summary-row">
-              <span>Tax / GST ({inv.taxPct}%):</span>
-              <span>{formatErpMoney(taxAmt, cur)}</span>
+              <span>Discount ({inv.discountPct || 0}%):</span>
+              <span>-{formatErpMoney(gst.discountAmount, cur)}</span>
             </div>
             <div className="erp-summary-row">
               <span>Shipping / COD:</span>
-              <span>{formatErpMoney(inv.shipping, cur)}</span>
+              <span>{formatErpMoney(gst.shipping, cur)}</span>
+            </div>
+            <div className="erp-summary-row" style={{ borderTop: '1px solid #ddd', paddingTop: 4 }}>
+              <span>Taxable Value:</span>
+              <span>{formatErpMoney(taxableVal, cur)}</span>
+            </div>
+            <div className="erp-summary-row">
+              <span>CGST ({gst.cgstPct}%):</span>
+              <span>{formatErpMoney(cgstVal, cur)}</span>
+            </div>
+            <div className="erp-summary-row">
+              <span>SGST ({gst.sgstPct}%):</span>
+              <span>{formatErpMoney(sgstVal, cur)}</span>
             </div>
             <div
               className="erp-summary-row grand"
               style={{ color: '#111', borderTop: '2px solid #111', paddingTop: 6 }}
             >
               <span>Grand Total:</span>
-              <span>{formatErpMoney(inv.grandTotal, cur)}</span>
+              <span>{formatErpMoney(inv.grandTotal || gst.grandTotal, cur)}</span>
             </div>
           </div>
 
           <p style={{ marginTop: 28, fontSize: 11, color: '#555', textAlign: 'center' }}>
             Thank you for your fragrance order! Payment Mode: {inv.paymentMode}
+            {inv.upiTransactionId ? ` • UPI Txn ID: ${inv.upiTransactionId}` : ''}
           </p>
         </div>
       </div>

@@ -587,7 +587,7 @@ export function AdminPage() {
 
               {activeView === 'whatsapp' && (
                 <div className="erp-legacy-card">
-                  <WhatsAppUpdateTab settings={globalSettings} showToast={showToast} />
+                  <WhatsAppUpdateTab orders={orders} settings={globalSettings} showToast={showToast} />
                 </div>
               )}
 

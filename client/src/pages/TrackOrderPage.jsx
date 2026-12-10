@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Check, Package, Search, Truck, User } from 'lucide-react';
+import { Check, FileText, Package, Search, Truck, User } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { formatINR, getOrderStatusLabel, mapStatusToStepIndex, ORDER_STATUS_STEPS } from '../utils/format';
 
@@ -195,15 +195,24 @@ export function TrackOrderPage() {
 
           <div className="pt-4 border-t border-[#D5DEC9] flex flex-wrap items-center justify-between gap-3">
             <p className="text-xs text-[#53604E]">
-              Want to see all your past orders or reorder in 1 click?
+              Need your commercial GST Tax Invoice or want to view all your past orders?
             </p>
-            <Link
-              to={customer ? '/account' : `/login?redirect=${encodeURIComponent(`/track?order=${order.order_number}`)}`}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-white border border-[#D5DEC9] hover:border-[#E8412C] text-xs font-bold text-[#E8412C] transition-colors"
-            >
-              <User className="w-3.5 h-3.5" />
-              {customer ? 'Open My Account & History' : 'Sign in with Customer ID'}
-            </Link>
+            <div className="flex flex-wrap items-center gap-2">
+              <Link
+                to={`/invoice/${order.order_number}`}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#E8412C] hover:bg-[#C93320] text-xs font-bold text-white transition-colors"
+              >
+                <FileText className="w-3.5 h-3.5" />
+                View / Download GST Invoice
+              </Link>
+              <Link
+                to={customer ? '/account' : `/login?redirect=${encodeURIComponent(`/track?order=${order.order_number}`)}`}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-white border border-[#D5DEC9] hover:border-[#E8412C] text-xs font-bold text-[#E8412C] transition-colors"
+              >
+                <User className="w-3.5 h-3.5" />
+                {customer ? 'Open My Account & History' : 'Sign in with Customer ID'}
+              </Link>
+            </div>
           </div>
         </div>
       )}

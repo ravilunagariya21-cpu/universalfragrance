@@ -111,7 +111,70 @@ export function findSkuByCode(skus, rawCode) {
   );
 }
 
+export function round2(n) {
+  return Math.round((Number(n || 0) + Number.EPSILON) * 100) / 100;
+}
+
+export function computeCommercialGst({
+  subtotal = 0,
+  discountPct = 0,
+  discountAmount = null,
+  shipping = 0,
+  taxPct = 18,
+  taxInclusive = true
+}) {
+  const safeSubtotal = round2(Math.max(0, Number(subtotal || 0)));
+  const computedDiscount =
+    discountAmount !== null && discountAmount !== undefined
+      ? Number(discountAmount || 0)
+      : safeSubtotal * (Math.max(0, Math.min(100, Number(discountPct || 0))) / 100);
+  const safeDiscount = round2(Math.max(0, Math.min(safeSubtotal, computedDiscount)));
+  const safeShipping = round2(Math.max(0, Number(shipping || 0)));
+  const safeRate = Math.max(0, Number(taxPct || 0));
+
+  let taxableAmount = 0;
+  let taxAmount = 0;
+  let cgstAmount = 0;
+  let sgstAmount = 0;
+  let grandTotal = 0;
+
+  if (taxInclusive) {
+    grandTotal = round2(Math.max(0, safeSubtotal - safeDiscount + safeShipping));
+    taxableAmount = safeRate > 0 ? round2(grandTotal / (1 + safeRate / 100)) : grandTotal;
+    taxAmount = round2(grandTotal - taxableAmount);
+    cgstAmount = round2(taxAmount / 2);
+    sgstAmount = round2(taxAmount - cgstAmount);
+  } else {
+    taxableAmount = round2(Math.max(0, safeSubtotal - safeDiscount));
+    cgstAmount = round2((taxableAmount * (safeRate / 2)) / 100);
+    sgstAmount = round2((taxableAmount * (safeRate / 2)) / 100);
+    taxAmount = round2(cgstAmount + sgstAmount);
+    grandTotal = round2(taxableAmount + taxAmount + safeShipping);
+  }
+
+  return {
+    subtotal: safeSubtotal,
+    discountAmount: safeDiscount,
+    taxPct: safeRate,
+    taxInclusive: Boolean(taxInclusive),
+    taxableAmount,
+    cgstPct: round2(safeRate / 2),
+    sgstPct: round2(safeRate / 2),
+    cgstAmount,
+    sgstAmount,
+    taxAmount,
+    shipping: safeShipping,
+    grandTotal
+  };
+}
+
 export function getCombinedSalesRecords(invoices = [], websiteOrders = []) {
+  const invoicedWebOrderIds = new Set(
+    (invoices || [])
+      .filter((r) => r.recordType === 'invoice' && r.websiteOrderId)
+      .map((r) => Number(r.websiteOrderId))
+  );
+
   const invAndPack = (invoices || [])
     .filter((r) => r.recordType === 'invoice' || !r.invoiced)
     .map((r) => ({
@@ -125,7 +188,11 @@ export function getCombinedSalesRecords(invoices = [], websiteOrders = []) {
     }));
 
   const web = (websiteOrders || [])
-    .filter((o) => String(o.orderStatus || '').toLowerCase() !== 'cancelled')
+    .filter(
+      (o) =>
+        String(o.orderStatus || '').toLowerCase() !== 'cancelled' &&
+        !invoicedWebOrderIds.has(Number(o.websiteOrderId))
+    )
     .map((o) => ({
       id: o.orderNumber || o.id,
       date: o.date,

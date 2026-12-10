@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import {
   Check,
   ExternalLink,
+  FileText,
   KeyRound,
   LogOut,
   MapPin,
@@ -315,6 +316,13 @@ export function AccountPage() {
                 Reorder Last Scents
               </button>
               <Link
+                to={`/invoice/${latestOrder.order_number}`}
+                className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-full bg-[#9CAF88] text-[#1E261B] hover:bg-[#B2C2A1] text-xs font-bold transition-colors"
+              >
+                <FileText className="w-3.5 h-3.5" />
+                GST Invoice
+              </Link>
+              <Link
                 to={`/track?order=${latestOrder.order_number}`}
                 className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-full bg-white text-[#1E261B] hover:bg-[#E7EDE0] text-xs font-bold transition-colors"
               >
@@ -413,6 +421,13 @@ export function AccountPage() {
                         Reorder
                       </button>
                       <Link
+                        to={`/invoice/${ord.order_number}`}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-[#D5DEC9] bg-[#E7EDE0] hover:border-[#1E261B] text-xs font-bold text-[#1E261B] transition-colors"
+                      >
+                        <FileText className="w-3 h-3 text-[#E8412C]" />
+                        {ord.invoice_number ? `Invoice ${ord.invoice_number}` : 'Tax Invoice'}
+                      </Link>
+                      <Link
                         to={`/track?order=${ord.order_number}`}
                         className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-[#1E261B] hover:bg-[#E8412C] text-white text-xs font-bold transition-colors"
                       >
@@ -456,6 +471,11 @@ export function AccountPage() {
                       {ord.payment_id && (
                         <span className="font-mono text-[11px]">
                           Txn: <strong className="text-[#1E261B]">{ord.payment_id}</strong>
+                        </span>
+                      )}
+                      {ord.upi_transaction_id && (
+                        <span className="font-mono text-[11px]">
+                          UPI Ref: <strong className="text-[#1E261B]">{ord.upi_transaction_id}</strong>
                         </span>
                       )}
                       {ord.tracking_id && (

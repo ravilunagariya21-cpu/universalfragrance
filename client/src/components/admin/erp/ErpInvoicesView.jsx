@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  computeCommercialGst,
   findSkuByCode,
   formatErpMoney,
   formatIST
@@ -21,39 +22,72 @@ export function ErpInvoicesView({
   const [channel, setChannel] = useState('Offline Store');
   const [orderRef, setOrderRef] = useState('');
   const [paymentMode, setPaymentMode] = useState('UPI / QR');
+  const [upiTransactionId, setUpiTransactionId] = useState('');
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [customerAddress, setCustomerAddress] = useState('');
   const [searchCode, setSearchCode] = useState('');
   const [items, setItems] = useState([]);
   const [discountPct, setDiscountPct] = useState(0);
+  const [discountAmountOverride, setDiscountAmountOverride] = useState(null);
   const [taxPct, setTaxPct] = useState(erpSettings.defaultTax ?? 18);
+  const [taxInclusive, setTaxInclusive] = useState(true);
   const [shipping, setShipping] = useState(0);
   const [deductStock, setDeductStock] = useState(true);
   const [linkedDispatchIds, setLinkedDispatchIds] = useState([]);
   const [websiteOrderId, setWebsiteOrderId] = useState(null);
   const [saving, setSaving] = useState(false);
+  const [invSearch, setInvSearch] = useState('');
+  const [invChannelFilter, setInvChannelFilter] = useState('all');
 
   useEffect(() => {
     if (draftSeed) {
       setChannel(draftSeed.channel || 'Offline Store');
       setOrderRef(draftSeed.orderRef || '');
       setPaymentMode(draftSeed.paymentMode || 'UPI / QR');
+      setUpiTransactionId(draftSeed.upiTransactionId || '');
       setCustomerName(draftSeed.customerName || '');
       setCustomerPhone(draftSeed.customerPhone || '');
       setCustomerAddress(draftSeed.customerAddress || '');
       setItems(draftSeed.items || []);
+      setDiscountPct(draftSeed.discountPct || 0);
+      setDiscountAmountOverride(null);
+      setTaxPct(draftSeed.taxPct ?? erpSettings.defaultTax ?? 18);
+      setTaxInclusive(draftSeed.taxInclusive !== undefined ? draftSeed.taxInclusive : true);
       setDeductStock(draftSeed.deductStock !== undefined ? draftSeed.deductStock : true);
       setLinkedDispatchIds(draftSeed.linkedDispatchIds || []);
       setWebsiteOrderId(draftSeed.websiteOrderId || null);
       onClearDraftSeed();
     }
-  }, [draftSeed, onClearDraftSeed]);
+  }, [draftSeed, erpSettings.defaultTax, onClearDraftSeed]);
 
   const savedInvoices = useMemo(
     () => invoices.filter((r) => r.recordType === 'invoice'),
     [invoices]
   );
+
+  const filteredInvoices = useMemo(() => {
+    const q = invSearch.trim().toLowerCase();
+    return savedInvoices.filter((inv) => {
+      if (invChannelFilter === 'website' && inv.channel !== 'Website (Live)') return false;
+      if (invChannelFilter === 'offline' && inv.channel !== 'Offline Store') return false;
+      if (
+        invChannelFilter === 'marketplace' &&
+        ['Website (Live)', 'Offline Store'].includes(inv.channel)
+      ) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        String(inv.invoiceNumber || '').toLowerCase().includes(q) ||
+        String(inv.orderRef || '').toLowerCase().includes(q) ||
+        String(inv.customerName || '').toLowerCase().includes(q) ||
+        String(inv.customerPhone || '').toLowerCase().includes(q) ||
+        String(inv.upiTransactionId || '').toLowerCase().includes(q) ||
+        String(inv.paymentRef || '').toLowerCase().includes(q)
+      );
+    });
+  }, [savedInvoices, invSearch, invChannelFilter]);
 
   const addItemByCodeOrSku = (raw) => {
     const prod = findSkuByCode(skus, raw);
@@ -89,29 +123,41 @@ export function ErpInvoicesView({
     if (!wo) return;
     setChannel('Website (Live)');
     setOrderRef(wo.orderNumber);
-    setPaymentMode(wo.paymentMode || 'Online');
+    setPaymentMode(wo.paymentMode || 'Razorpay · UPI');
+    setUpiTransactionId(wo.upiTransactionId || wo.paymentId || '');
     setCustomerName(wo.customerName || '');
     setCustomerPhone(wo.customerPhone || '');
     setCustomerAddress(wo.customerAddress || '');
     setItems(wo.items || []);
     setShipping(Number(wo.shipping || 0));
-    setTaxPct(0); // Website prices are GST inclusive by default
+    const sub = Number(wo.subtotal || 0);
+    const discAmt = Number(wo.discount || 0);
+    setDiscountAmountOverride(discAmt > 0 ? discAmt : null);
+    setDiscountPct(sub > 0 && discAmt > 0 ? Number(((discAmt / sub) * 100).toFixed(2)) : 0);
+    setTaxPct(erpSettings.defaultTax ?? 18);
+    setTaxInclusive(true);
     setDeductStock(false); // Stock already deducted at website checkout
     setWebsiteOrderId(wo.websiteOrderId);
-    showToast(`Loaded Website Order ${wo.orderNumber} (stock already deducted at checkout)`);
+    showToast(`Loaded Website Order ${wo.orderNumber} with 18% GST (9% CGST + 9% SGST)`);
   };
 
   const totals = useMemo(() => {
     const subtotal = items.reduce((s, i) => s + Number(i.qty || 0) * Number(i.price || 0), 0);
-    const disc = Math.max(0, Math.min(100, Number(discountPct || 0)));
-    const tax = Math.max(0, Number(taxPct || 0));
-    const ship = Math.max(0, Number(shipping || 0));
-    const discountAmt = subtotal * (disc / 100);
-    const taxable = Math.max(0, subtotal - discountAmt);
-    const taxAmt = taxable * (tax / 100);
-    const grandTotal = taxable + taxAmt + ship;
-    return { subtotal, disc, discountAmt, tax, taxAmt, ship, grandTotal };
-  }, [items, discountPct, taxPct, shipping]);
+    const gst = computeCommercialGst({
+      subtotal,
+      discountPct,
+      discountAmount: discountAmountOverride,
+      shipping,
+      taxPct,
+      taxInclusive
+    });
+    const disc = subtotal > 0 ? Number(((gst.discountAmount / subtotal) * 100).toFixed(2)) : 0;
+    return {
+      ...gst,
+      disc,
+      ship: gst.shipping
+    };
+  }, [items, discountPct, discountAmountOverride, taxPct, taxInclusive, shipping]);
 
   const handleSave = async (andPrint = false) => {
     if (!items.length) {
@@ -130,12 +176,16 @@ export function ErpInvoicesView({
           channel,
           orderRef: orderRef.trim(),
           paymentMode,
+          upiTransactionId: upiTransactionId.trim(),
+          paymentRef: upiTransactionId.trim(),
           customerName: customerName.trim() || 'Walk-in Customer',
           customerPhone: customerPhone.trim(),
           customerAddress: customerAddress.trim(),
           items,
           discountPct: totals.disc,
-          taxPct: totals.tax,
+          discountAmount: totals.discountAmount,
+          taxPct: totals.taxPct,
+          taxInclusive,
           shipping: totals.ship,
           deductStock,
           linkedDispatchIds,
@@ -148,9 +198,15 @@ export function ErpInvoicesView({
       showToast(`Saved ${data.invoice.invoiceNumber} (${formatErpMoney(data.invoice.grandTotal, currency)})`);
       setItems([]);
       setOrderRef('');
+      setUpiTransactionId('');
       setCustomerName('');
       setCustomerPhone('');
       setCustomerAddress('');
+      setDiscountPct(0);
+      setDiscountAmountOverride(null);
+      setTaxPct(erpSettings.defaultTax ?? 18);
+      setTaxInclusive(true);
+      setShipping(0);
       setDeductStock(true);
       setLinkedDispatchIds([]);
       setWebsiteOrderId(null);
@@ -234,6 +290,9 @@ export function ErpInvoicesView({
             <div className="erp-form-group">
               <label>Payment Mode</label>
               <select value={paymentMode} onChange={(e) => setPaymentMode(e.target.value)}>
+                <option value="Razorpay · UPI">Razorpay · UPI</option>
+                <option value="Razorpay · Card">Razorpay · Card</option>
+                <option value="Razorpay">Razorpay (Online)</option>
                 <option value="UPI / QR">UPI / QR</option>
                 <option value="Cash">Cash</option>
                 <option value="Card">Card</option>
@@ -245,6 +304,37 @@ export function ErpInvoicesView({
           </div>
 
           <div className="erp-form-grid-3">
+            <div className="erp-form-group">
+              <label>UPI Transaction / Payment Ref ID</label>
+              <input
+                type="text"
+                value={upiTransactionId}
+                onChange={(e) => setUpiTransactionId(e.target.value)}
+                placeholder="e.g. UPI RRN / Razorpay Pay ID"
+              />
+            </div>
+            <div className="erp-form-group">
+              <label>Commercial GST Calculation</label>
+              <select
+                value={taxInclusive ? 'inclusive' : 'exclusive'}
+                onChange={(e) => setTaxInclusive(e.target.value === 'inclusive')}
+              >
+                <option value="inclusive">GST Inclusive (MRP includes 9% CGST + 9% SGST)</option>
+                <option value="exclusive">GST Exclusive (Add 9% CGST + 9% SGST extra)</option>
+              </select>
+            </div>
+            <div className="erp-form-group">
+              <label>Address / Customer GSTIN</label>
+              <input
+                type="text"
+                value={customerAddress}
+                onChange={(e) => setCustomerAddress(e.target.value)}
+                placeholder="Full address, City, State, PIN"
+              />
+            </div>
+          </div>
+
+          <div className="erp-form-row">
             <div className="erp-form-group">
               <label>Customer / Buyer Name</label>
               <input
@@ -261,15 +351,6 @@ export function ErpInvoicesView({
                 value={customerPhone}
                 onChange={(e) => setCustomerPhone(e.target.value)}
                 placeholder="+91 / Mobile"
-              />
-            </div>
-            <div className="erp-form-group">
-              <label>Address / GSTIN (Optional)</label>
-              <input
-                type="text"
-                value={customerAddress}
-                onChange={(e) => setCustomerAddress(e.target.value)}
-                placeholder="City, State or GSTIN"
               />
             </div>
           </div>
@@ -404,11 +485,14 @@ export function ErpInvoicesView({
                     min="0"
                     max="100"
                     value={discountPct}
-                    onChange={(e) => setDiscountPct(e.target.value)}
+                    onChange={(e) => {
+                      setDiscountAmountOverride(null);
+                      setDiscountPct(e.target.value);
+                    }}
                   />
                 </div>
                 <div className="erp-form-group">
-                  <label>Tax / GST (%)</label>
+                  <label>Commercial GST (%)</label>
                   <input
                     type="number"
                     min="0"
@@ -444,15 +528,23 @@ export function ErpInvoicesView({
               </div>
               <div className="erp-summary-row">
                 <span>Discount ({totals.disc}%)</span>
-                <span>-{formatErpMoney(totals.discountAmt, currency)}</span>
-              </div>
-              <div className="erp-summary-row">
-                <span>Tax / GST ({totals.tax}%)</span>
-                <span>{formatErpMoney(totals.taxAmt, currency)}</span>
+                <span>-{formatErpMoney(totals.discountAmount, currency)}</span>
               </div>
               <div className="erp-summary-row">
                 <span>Shipping / COD</span>
                 <span>{formatErpMoney(totals.ship, currency)}</span>
+              </div>
+              <div className="erp-summary-row">
+                <span>Taxable Value</span>
+                <span>{formatErpMoney(totals.taxableAmount, currency)}</span>
+              </div>
+              <div className="erp-summary-row">
+                <span>CGST ({totals.cgstPct}%)</span>
+                <span>{formatErpMoney(totals.cgstAmount, currency)}</span>
+              </div>
+              <div className="erp-summary-row">
+                <span>SGST ({totals.sgstPct}%)</span>
+                <span>{formatErpMoney(totals.sgstAmount, currency)}</span>
               </div>
               <div className="erp-summary-row grand">
                 <span>Grand Total</span>
@@ -470,11 +562,14 @@ export function ErpInvoicesView({
                 setChannel('Offline Store');
                 setOrderRef('');
                 setPaymentMode('UPI / QR');
+                setUpiTransactionId('');
                 setCustomerName('');
                 setCustomerPhone('');
                 setCustomerAddress('');
                 setDiscountPct(0);
+                setDiscountAmountOverride(null);
                 setTaxPct(erpSettings.defaultTax ?? 18);
+                setTaxInclusive(true);
                 setShipping(0);
                 setDeductStock(true);
                 setLinkedDispatchIds([]);
@@ -504,43 +599,101 @@ export function ErpInvoicesView({
 
         <div className="erp-card">
           <div className="erp-card-header">
-            <h3>Invoice History</h3>
-            <span className="erp-hint">{savedInvoices.length} invoices</span>
+            <h3>All Invoices ({savedInvoices.length})</h3>
+            <span className="erp-badge erp-badge-accent">Auto + Manual Sync</span>
           </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 14 }}>
+            <input
+              type="text"
+              value={invSearch}
+              onChange={(e) => setInvSearch(e.target.value)}
+              placeholder="Search Invoice #, Order ID, Customer, Phone, or UPI Txn ID..."
+              className="erp-search-input"
+              style={{ width: '100%' }}
+            />
+            <div className="erp-preset-pills">
+              {[
+                { id: 'all', label: 'All' },
+                { id: 'website', label: 'Website' },
+                { id: 'offline', label: 'Offline' },
+                { id: 'marketplace', label: 'Marketplaces' }
+              ].map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  className={`erp-preset-pill ${invChannelFilter === f.id ? 'active' : ''}`}
+                  onClick={() => setInvChannelFilter(f.id)}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
           <div className="erp-invoice-history-list">
-            {savedInvoices.length ? (
-              savedInvoices.map((inv) => (
-                <div key={inv.id} className="erp-history-card">
-                  <div className="erp-history-card-top">
-                    <strong>
-                      {inv.invoiceNumber} • {formatErpMoney(inv.grandTotal, currency)}
-                    </strong>
-                    <span className="erp-badge erp-badge-accent">{inv.channel}</span>
+            {filteredInvoices.length ? (
+              filteredInvoices.map((inv) => {
+                const gstSummary = computeCommercialGst({
+                  subtotal: inv.subtotal,
+                  discountPct: inv.discountPct,
+                  discountAmount: inv.discountAmount > 0 ? inv.discountAmount : null,
+                  shipping: inv.shipping,
+                  taxPct: inv.taxPct,
+                  taxInclusive: inv.taxInclusive !== false
+                });
+                return (
+                  <div key={inv.id} className="erp-history-card">
+                    <div className="erp-history-card-top">
+                      <strong>
+                        {inv.invoiceNumber} • {formatErpMoney(inv.grandTotal, currency)}
+                      </strong>
+                      <span className="erp-badge erp-badge-accent">{inv.channel}</span>
+                    </div>
+                    <div className="erp-history-card-meta">
+                      {inv.customerName}
+                      {inv.customerPhone ? ` · ${inv.customerPhone}` : ''} • {formatIST(inv.date)}
+                      <br />
+                      {inv.paymentMode}
+                      {inv.orderRef ? ` • Order: ${inv.orderRef}` : ''}
+                      {inv.upiTransactionId ? ` • UPI Txn: ${inv.upiTransactionId}` : ''}
+                      <br />
+                      Taxable: {formatErpMoney(inv.taxableAmount || gstSummary.taxableAmount, currency)} ·{' '}
+                      CGST {gstSummary.cgstPct}%: {formatErpMoney(inv.cgstAmount || gstSummary.cgstAmount, currency)} ·{' '}
+                      SGST {gstSummary.sgstPct}%: {formatErpMoney(inv.sgstAmount || gstSummary.sgstAmount, currency)}
+                    </div>
+                    <div className="erp-btn-group">
+                      <button
+                        type="button"
+                        className="erp-btn erp-btn-secondary erp-btn-sm"
+                        onClick={() => onPrintInvoice(inv)}
+                      >
+                        Print / PDF
+                      </button>
+                      {inv.orderRef && inv.channel === 'Website (Live)' && (
+                        <a
+                          href={`/invoice/${inv.orderRef}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="erp-btn erp-btn-ghost erp-btn-sm"
+                          style={{ textDecoration: 'none' }}
+                        >
+                          Customer Link ↗
+                        </a>
+                      )}
+                      <button
+                        type="button"
+                        className="erp-btn erp-btn-ghost erp-btn-sm"
+                        onClick={() => handleDelete(inv.id)}
+                      >
+                        Delete
+                      </button>
+                    </div>
                   </div>
-                  <div className="erp-history-card-meta">
-                    {inv.customerName} • {formatIST(inv.date)} • {inv.paymentMode}
-                    {inv.orderRef ? ` • Ref: ${inv.orderRef}` : ''}
-                  </div>
-                  <div className="erp-btn-group">
-                    <button
-                      type="button"
-                      className="erp-btn erp-btn-secondary erp-btn-sm"
-                      onClick={() => onPrintInvoice(inv)}
-                    >
-                      Print / PDF
-                    </button>
-                    <button
-                      type="button"
-                      className="erp-btn erp-btn-ghost erp-btn-sm"
-                      onClick={() => handleDelete(inv.id)}
-                    >
-                      Delete
-                    </button>
-                  </div>
-                </div>
-              ))
+                );
+              })
             ) : (
-              <div className="erp-empty-state">No saved invoices yet.</div>
+              <div className="erp-empty-state">No invoices match your filter.</div>
             )}
           </div>
         </div>

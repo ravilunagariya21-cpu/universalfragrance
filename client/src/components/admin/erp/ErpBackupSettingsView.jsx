@@ -23,6 +23,7 @@ export function ErpBackupSettingsView({
   const [form, setForm] = useState({
     bizName: erpSettings.bizName || 'Universal Fragrance',
     bizAddress: erpSettings.bizAddress || '',
+    bizState: erpSettings.bizState || '',
     bizPhone: erpSettings.bizPhone || '',
     bizTaxId: erpSettings.bizTaxId || '',
     currency: erpSettings.currency || '₹',
@@ -34,6 +35,7 @@ export function ErpBackupSettingsView({
     setForm({
       bizName: erpSettings.bizName || 'Universal Fragrance',
       bizAddress: erpSettings.bizAddress || '',
+      bizState: erpSettings.bizState || '',
       bizPhone: erpSettings.bizPhone || '',
       bizTaxId: erpSettings.bizTaxId || '',
       currency: erpSettings.currency || '₹',
@@ -107,6 +109,15 @@ export function ErpBackupSettingsView({
             </div>
             <div className="erp-form-row">
               <div className="erp-form-group">
+                <label>Business State</label>
+                <input
+                  type="text"
+                  value={form.bizState}
+                  onChange={(e) => setForm((p) => ({ ...p, bizState: e.target.value }))}
+                  placeholder="e.g. Gujarat"
+                />
+              </div>
+              <div className="erp-form-group">
                 <label>Phone</label>
                 <input
                   type="text"
@@ -114,15 +125,15 @@ export function ErpBackupSettingsView({
                   onChange={(e) => setForm((p) => ({ ...p, bizPhone: e.target.value }))}
                 />
               </div>
-              <div className="erp-form-group">
-                <label>GSTIN / Tax ID</label>
-                <input
-                  type="text"
-                  value={form.bizTaxId}
-                  onChange={(e) => setForm((p) => ({ ...p, bizTaxId: e.target.value }))}
-                  placeholder="Optional"
-                />
-              </div>
+            </div>
+            <div className="erp-form-group">
+              <label>GSTIN / Tax ID</label>
+              <input
+                type="text"
+                value={form.bizTaxId}
+                onChange={(e) => setForm((p) => ({ ...p, bizTaxId: e.target.value }))}
+                placeholder="24XXXXXXXXXX1Z5 (add your commercial GSTIN anytime)"
+              />
             </div>
             <div className="erp-form-row">
               <div className="erp-form-group">
@@ -135,7 +146,7 @@ export function ErpBackupSettingsView({
                 />
               </div>
               <div className="erp-form-group">
-                <label>Default Invoice GST (%)</label>
+                <label>Commercial GST % (9% CGST + 9% SGST)</label>
                 <input
                   type="number"
                   min="0"

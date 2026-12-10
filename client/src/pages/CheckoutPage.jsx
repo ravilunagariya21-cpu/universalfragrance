@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Copy,
   CreditCard,
+  FileText,
   KeyRound,
   Lock,
   ShieldCheck,
@@ -90,13 +91,15 @@ export function CheckoutPage() {
   const [error, setError] = useState('');
   const [confirmedOrder, setConfirmedOrder] = useState(null);
   const [confirmedAccount, setConfirmedAccount] = useState(null);
+  const [confirmedInvoice, setConfirmedInvoice] = useState(null);
   const [createAccount, setCreateAccount] = useState(false);
   const [accountPassword, setAccountPassword] = useState('');
-  const [redirectSeconds, setRedirectSeconds] = useState(10);
+  const [redirectSeconds, setRedirectSeconds] = useState(25);
+  const [redirectPaused, setRedirectPaused] = useState(false);
 
   useEffect(() => {
-    if (!confirmedOrder) return undefined;
-    setRedirectSeconds(10);
+    if (!confirmedOrder || redirectPaused) return undefined;
+    setRedirectSeconds(25);
     const interval = setInterval(() => {
       setRedirectSeconds((prev) => {
         if (prev <= 1) {
@@ -108,7 +111,7 @@ export function CheckoutPage() {
       });
     }, 1000);
     return () => clearInterval(interval);
-  }, [confirmedOrder, navigate]);
+  }, [confirmedOrder, redirectPaused, navigate]);
 
   useEffect(() => {
     if (customer) {
@@ -185,6 +188,7 @@ export function CheckoutPage() {
 
       setConfirmedOrder(data.order);
       setConfirmedAccount(data.account || null);
+      setConfirmedInvoice(data.invoice || null);
       if (data.account?.token && data.account?.customer) {
         setCustomerSession(data.account.token, data.account.customer);
       }
@@ -325,6 +329,22 @@ export function CheckoutPage() {
                 </span>
               </div>
             )}
+            {confirmedOrder.upi_transaction_id && (
+              <div className="flex justify-between gap-4">
+                <span className="text-[#53604E] shrink-0">UPI Txn Ref</span>
+                <span className="font-mono text-xs font-bold text-[#1E261B] truncate">
+                  {confirmedOrder.upi_transaction_id}
+                </span>
+              </div>
+            )}
+            {(confirmedInvoice?.invoiceNumber || confirmedOrder.invoice_number) && (
+              <div className="flex justify-between gap-4">
+                <span className="text-[#53604E] shrink-0">GST Invoice</span>
+                <span className="font-mono text-xs font-bold text-[#E8412C] truncate">
+                  {confirmedInvoice?.invoiceNumber || confirmedOrder.invoice_number} (18% GST Incl.)
+                </span>
+              </div>
+            )}
             {confirmedOrder.discount > 0 && (
               <div className="flex justify-between text-[#E8412C] font-semibold">
                 <span>Discount ({confirmedOrder.promo_code})</span>
@@ -339,45 +359,93 @@ export function CheckoutPage() {
             </div>
           </div>
 
+          {confirmedAccount?.is_new && confirmedAccount?.temp_password && (
+            <div className="rounded-2xl bg-white border border-[#9CAF88] p-5 text-left max-w-md mx-auto space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <p className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-[#1E261B]">
+                  <KeyRound className="w-3.5 h-3.5 text-[#E8412C]" />
+                  Account Auto-Created (Optional Login)
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRedirectPaused(true);
+                    navigator.clipboard?.writeText(
+                      `Username: ${confirmedAccount.username}\nPassword: ${confirmedAccount.temp_password}`
+                    );
+                    showToast('Login credentials copied');
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#F7F5EF] border border-[#D5DEC9] text-[11px] font-bold text-[#1E261B] cursor-pointer"
+                >
+                  <Copy className="w-3 h-3" />
+                  Copy
+                </button>
+              </div>
+              <div className="rounded-xl bg-[#F7F5EF] px-3.5 py-2.5 text-xs space-y-1 font-mono text-[#1E261B]">
+                <div>Username: <strong>{confirmedAccount.username}</strong></div>
+                <div>Password: <strong>{confirmedAccount.temp_password}</strong></div>
+              </div>
+              <p className="text-[11px] text-[#53604E] leading-relaxed">
+                You can browse &amp; order anytime without logging in, or sign in with these details to check past orders, download GST invoices, and change your password in My Account. We also include this on WhatsApp!
+              </p>
+            </div>
+          )}
+
           {/* Clear Next-Step Instructions Box */}
           <div className="rounded-2xl bg-[#FCFBF7] border border-[#D5DEC9] p-5 text-left max-w-md mx-auto space-y-2.5">
             <p className="text-xs font-extrabold uppercase tracking-wider text-[#E8412C]">
               Important Order Information
             </p>
             <p className="text-sm font-medium text-[#1E261B] leading-relaxed">
-              Your order is confirmed! Your <strong>Tracking ID</strong> and shipment details will be sent to your <strong>WhatsApp ({confirmedOrder.phone})</strong> once dispatched.
+              Your order is confirmed! Your <strong>Tracking ID</strong> and <strong>GST Tax Invoice link</strong> will be sent to your <strong>WhatsApp ({confirmedOrder.phone})</strong>.
             </p>
-            <p className="text-xs text-[#53604E] leading-relaxed">
-              If you ever need any live updates or want to review your order, simply return to our website anytime and sign in to your account to check everything cleanly.
-            </p>
-            {confirmedAccount?.customer_code && (
+            {confirmedAccount?.customer_code && !confirmedAccount?.is_new && (
               <p className="text-xs font-semibold text-[#E8412C] pt-1">
-                {confirmedAccount.is_new
-                  ? `Account saved (${confirmedAccount.customer_code}) with the password you set — your phone & delivery address will auto-fill next time.`
-                  : `Saved under your account (${confirmedAccount.customer_code}).`}
+                Saved under your account ({confirmedAccount.customer_code}).
               </p>
             )}
           </div>
 
-          <div className="pt-2 flex flex-col sm:flex-row items-center justify-center gap-3">
+          <div className="pt-2 flex flex-col sm:flex-row flex-wrap items-center justify-center gap-3">
+            <Link
+              to={`/invoice/${confirmedOrder.order_number}`}
+              onClick={() => setRedirectPaused(true)}
+              className="px-6 py-3 rounded-full bg-[#E8412C] text-white text-sm font-bold hover:bg-[#C93320] transition-colors inline-flex items-center gap-2"
+            >
+              <FileText className="w-4 h-4" />
+              View / Download GST Invoice
+            </Link>
             <Link
               to="/"
-              className="px-7 py-3 rounded-full bg-[#1E261B] text-white text-sm font-bold hover:bg-[#E8412C] transition-colors inline-flex items-center gap-2"
+              className="px-6 py-3 rounded-full bg-[#1E261B] text-white text-sm font-bold hover:bg-[#344030] transition-colors inline-flex items-center gap-2"
             >
               Continue Shopping
             </Link>
             <Link
               to={customer || confirmedAccount?.customer_code ? '/account' : '/login'}
-              className="px-7 py-3 rounded-full border border-[#E8412C] text-[#E8412C] bg-white hover:bg-[#E7EDE0]/50 text-sm font-bold transition-colors inline-flex items-center gap-2"
+              className="px-6 py-3 rounded-full border border-[#D5DEC9] text-[#1E261B] bg-white hover:border-[#E8412C] text-sm font-bold transition-colors inline-flex items-center gap-2"
             >
               <User className="w-4 h-4" />
-              {customer || confirmedAccount?.customer_code ? 'View My Account' : 'Sign In to Account'}
+              {customer || confirmedAccount?.customer_code ? 'View My Account' : 'Sign In'}
             </Link>
           </div>
 
           <p className="text-xs font-semibold text-[#53604E] tabular-nums">
-            Automatically returning to home page in{' '}
-            <span className="font-bold text-[#E8412C]">{redirectSeconds}s</span>…
+            {redirectPaused ? (
+              'Auto-redirect paused — take your time viewing your invoice or login details.'
+            ) : (
+              <>
+                Automatically returning to home page in{' '}
+                <span className="font-bold text-[#E8412C]">{redirectSeconds}s</span>…{' '}
+                <button
+                  type="button"
+                  onClick={() => setRedirectPaused(true)}
+                  className="underline text-[#1E261B] cursor-pointer ml-1"
+                >
+                  Stay on page
+                </button>
+              </>
+            )}
           </p>
         </div>
       </main>
@@ -547,7 +615,7 @@ export function CheckoutPage() {
                     onChange={(e) => setCreateAccount(e.target.checked)}
                     className="accent-[#E8412C] rounded"
                   />
-                  Save my address &amp; create a password for faster checkout next time
+                  Optional: set my own account password now (otherwise we auto-create one on order)
                 </label>
 
                 {createAccount && (

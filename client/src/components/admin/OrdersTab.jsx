@@ -24,20 +24,39 @@ function buildWhatsAppMessage(order, settings, overrides = {}) {
     .map((it) => `• ${it.name} (${it.variantLabel}) × ${it.qty}`)
     .join('\n');
   const paidTag = order.payment_status === 'paid' ? 'Paid' : 'Pending / COD';
+  const showNewCredentials = Boolean(
+    order.auto_created_account && order.customer_temp_password
+  );
+  const loginUsername = order.email || order.phone || order.customer_code || '';
 
   return [
-    `Hi ${order.customer_name}, your UNIVERSAL FRAGRANCE order *#${order.order_number}* is on its way with *${courier}*.`,
+    `Hi ${order.customer_name}, thank you for shopping with *UNIVERSAL FRAGRANCE*! Your order *#${order.order_number}* ${trackingId ? `has been dispatched via *${courier}*` : 'is confirmed'}.`,
     '',
     trackingId ? `📦 *Tracking ID:* ${trackingId}` : '',
-    trackingUrl ? `🔗 *Track your shipment:* ${trackingUrl}` : '',
+    trackingId && trackingUrl ? `🔗 *Track your shipment:* ${trackingUrl}` : '',
     `📄 *Order status:* ${baseUrl}/track?id=${order.order_number}`,
-    order.customer_code
-      ? `👤 *My Account & Order History:* ${baseUrl}/login`
-      : '',
+    `🧾 *Download GST Tax Invoice:* ${baseUrl}/invoice/${order.order_number}`,
+    order.upi_transaction_id ? `💳 *UPI Transaction ID:* ${order.upi_transaction_id}` : '',
     '',
     '*Your order:*',
     itemLines,
-    `*Total:* ${formatINR(order.total)} (${paidTag})`,
+    `*Total:* ${formatINR(order.total)} (${order.payment_method || 'Online'} · ${paidTag})`,
+    showNewCredentials
+      ? [
+          '',
+          '🔐 *Your New Website Account (Auto-Created):*',
+          `• *Username:* ${loginUsername}`,
+          `• *Password:* ${order.customer_temp_password}`,
+          `• *Login here:* ${baseUrl}/login`,
+          '_(Optional: Login anytime to check order history, download your GST invoice, or change your password in My Account.)_'
+        ].join('\n')
+      : order.customer_code
+      ? [
+          '',
+          `👤 *My Account & Invoices:* ${baseUrl}/login`,
+          '_(Sign in anytime with your account to view past orders & download GST invoices.)_'
+        ].join('\n')
+      : '',
     '',
     `For help, message us at ${settings.whatsapp_display || '+91 94292 35407'}.`,
     'Thank you for choosing UNIVERSAL FRAGRANCE.'
@@ -506,6 +525,21 @@ export function OrdersTab({ orders, settings, token, onRefresh, showToast }) {
                           {order.payment_id}
                         </p>
                       )}
+                      {order.upi_transaction_id && (
+                        <p className="font-mono text-[10px] text-[#1E261B] mt-0.5">
+                          UPI: {order.upi_transaction_id}
+                        </p>
+                      )}
+                      {order.invoice_number && (
+                        <a
+                          href={`/invoice/${order.order_number}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-block mt-1 font-mono text-[10px] font-bold text-[#E8412C] underline"
+                        >
+                          {order.invoice_number} ↗
+                        </a>
+                      )}
                     </td>
 
                     <td className="py-4 px-4 min-w-[160px]">
@@ -516,6 +550,11 @@ export function OrdersTab({ orders, settings, token, onRefresh, showToast }) {
                       <p className="text-[11px] text-[#1E261B] mt-0.5 font-mono">{order.phone}</p>
                       {order.email && (
                         <p className="text-[11px] text-[#53604E] mt-0.5">{order.email}</p>
+                      )}
+                      {order.auto_created_account && order.customer_temp_password && (
+                        <p className="text-[10px] font-bold text-[#E8412C] mt-1">
+                          New Account · Temp PW ready for WhatsApp
+                        </p>
                       )}
                     </td>
 

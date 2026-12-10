@@ -336,6 +336,9 @@ export function initSchema() {
   ensureColumn('orders', 'payment_id', "TEXT NOT NULL DEFAULT ''");
   ensureColumn('orders', 'gateway_order_id', "TEXT NOT NULL DEFAULT ''");
   ensureColumn('orders', 'customer_id', 'INTEGER');
+  ensureColumn('orders', 'upi_transaction_id', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('orders', 'auto_created_account', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('orders', 'invoice_number', "TEXT NOT NULL DEFAULT ''");
   ensureColumn('reels', 'instagram_url', "TEXT NOT NULL DEFAULT ''");
   ensureColumn('reels', 'external_id', "TEXT NOT NULL DEFAULT ''");
   ensureColumn('reels', 'source', "TEXT NOT NULL DEFAULT 'manual'");

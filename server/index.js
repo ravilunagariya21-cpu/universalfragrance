@@ -806,7 +806,11 @@ app.post('/api/orders', (req, res) => {
           state,
           pincode
         });
-      } else if (account_password && String(account_password).trim().length >= 4) {
+      } else if (String(email || '').trim() || String(phone || '').trim()) {
+        const chosen =
+          account_password && String(account_password).trim().length >= 4
+            ? String(account_password).trim()
+            : '';
         accountResult = findOrCreateCustomer(
           db,
           {
@@ -818,7 +822,7 @@ app.post('/api/orders', (req, res) => {
             state,
             pincode
           },
-          String(account_password).trim()
+          chosen
         );
       } else {
         accountResult = { customer: null, isNew: false };
@@ -869,6 +873,11 @@ app.post('/api/orders', (req, res) => {
   const accountPayload = accountResult?.isNew && accountResult?.customer
     ? {
         customer_code: accountResult.customer.customer_code,
+        username:
+          accountResult.customer.email ||
+          accountResult.customer.phone ||
+          accountResult.customer.customer_code,
+        temp_password: accountResult.generatedPassword || accountResult.customer.temp_password || '',
         email: accountResult.customer.email,
         phone: accountResult.customer.phone,
         is_new: true,
@@ -1043,7 +1052,7 @@ app.put('/api/account/me', requireCustomer, (req, res) => {
       return res.status(400).json({ error: 'Current password is incorrect.' });
     }
     nextHash = hashPassword(trimmedNew);
-    nextTemp = trimmedNew;
+    nextTemp = '';
   }
 
   db.prepare(`

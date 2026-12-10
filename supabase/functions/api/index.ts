@@ -298,6 +298,103 @@ async function generateNextInvoiceNumber() {
   return { invoiceNumber: `INV-${seq}`, nextSeq: seq + 1 };
 }
 
+function round2(n: number) {
+  return Math.round((Number(n || 0) + Number.EPSILON) * 100) / 100;
+}
+
+function computeCommercialGst({
+  subtotal,
+  discountAmount = 0,
+  shipping = 0,
+  taxPct = 18,
+  taxInclusive = true
+}: {
+  subtotal: number;
+  discountAmount?: number;
+  shipping?: number;
+  taxPct?: number;
+  taxInclusive?: boolean;
+}) {
+  const safeSubtotal = round2(Math.max(0, Number(subtotal || 0)));
+  const safeDiscount = round2(Math.max(0, Math.min(safeSubtotal, Number(discountAmount || 0))));
+  const safeShipping = round2(Math.max(0, Number(shipping || 0)));
+  const safeRate = Math.max(0, Number(taxPct || 0));
+  const netBeforeTaxOrGross = round2(Math.max(0, safeSubtotal - safeDiscount + safeShipping));
+
+  let taxableAmount = 0;
+  let taxAmount = 0;
+  let cgstAmount = 0;
+  let sgstAmount = 0;
+  let grandTotal = 0;
+
+  if (taxInclusive) {
+    grandTotal = netBeforeTaxOrGross;
+    taxableAmount = safeRate > 0 ? round2(grandTotal / (1 + safeRate / 100)) : grandTotal;
+    taxAmount = round2(grandTotal - taxableAmount);
+    cgstAmount = round2(taxAmount / 2);
+    sgstAmount = round2(taxAmount - cgstAmount);
+  } else {
+    const taxableBase = round2(Math.max(0, safeSubtotal - safeDiscount));
+    taxableAmount = taxableBase;
+    cgstAmount = round2((taxableBase * (safeRate / 2)) / 100);
+    sgstAmount = round2((taxableBase * (safeRate / 2)) / 100);
+    taxAmount = round2(cgstAmount + sgstAmount);
+    grandTotal = round2(taxableAmount + taxAmount + safeShipping);
+  }
+
+  return {
+    subtotal: safeSubtotal,
+    discountAmount: safeDiscount,
+    taxPct: safeRate,
+    taxInclusive: Boolean(taxInclusive),
+    taxableAmount,
+    cgstPct: round2(safeRate / 2),
+    sgstPct: round2(safeRate / 2),
+    cgstAmount,
+    sgstAmount,
+    taxAmount,
+    shipping: safeShipping,
+    grandTotal
+  };
+}
+
+async function fetchRazorpayPaymentMeta(paymentId: string, keyId: string, keySecret: string) {
+  if (!paymentId || !keyId || !keySecret) {
+    return { methodLabel: 'Razorpay', upiTxnId: '', vpa: '' };
+  }
+  try {
+    const auth = btoa(`${keyId}:${keySecret}`);
+    const res = await fetch(`https://api.razorpay.com/v1/payments/${encodeURIComponent(paymentId)}`, {
+      headers: { Authorization: `Basic ${auth}` },
+      signal: AbortSignal.timeout(5000)
+    });
+    if (!res.ok) return { methodLabel: 'Razorpay', upiTxnId: '', vpa: '' };
+    const p = await res.json();
+    const rawMethod = String(p?.method || '').toLowerCase();
+    const methodLabel =
+      rawMethod === 'upi'
+        ? 'Razorpay · UPI'
+        : rawMethod === 'card'
+        ? 'Razorpay · Card'
+        : rawMethod === 'netbanking'
+        ? 'Razorpay · NetBanking'
+        : rawMethod === 'wallet'
+        ? 'Razorpay · Wallet'
+        : 'Razorpay';
+    const upiTxnId = String(
+      p?.acquirer_data?.upi_transaction_id ||
+        p?.acquirer_data?.rrn ||
+        p?.acquirer_data?.bank_transaction_id ||
+        p?.acquirer_data?.auth_code ||
+        ''
+    ).trim();
+    const vpa = String(p?.vpa || '').trim();
+    return { methodLabel, upiTxnId, vpa };
+  } catch {
+    return { methodLabel: 'Razorpay', upiTxnId: '', vpa: '' };
+  }
+}
+
 async function hydrateProducts(products: any[]) {
   if (!products.length) return [];
   const ids = products.map((p) => p.id);
@@ -435,6 +532,7 @@ async function computeVerifiedTotals(
         return {
           productId: v.product_id,
           variantId: v.id,
+          sku: v.sku || `UF-VAR-${v.id}`,
           name: v.products.name,
           variantLabel: v.label,
           category: v.products.category,
@@ -476,6 +574,7 @@ async function computeVerifiedTotals(
         type: 'single',
         productId: v.product_id,
         variantId: v.id,
+        sku: v.sku || `UF-VAR-${v.id}`,
         slug: v.products.slug,
         name: v.products.name,
         variantLabel: v.label,
@@ -924,7 +1023,11 @@ Deno.serve(async (req: Request) => {
       }
 
       const { verifiedItems, subtotal, discount, appliedPromoCode, shipping, total } = totals;
+      const keyId = settings.razorpay_key_id || Deno.env.get('RAZORPAY_KEY_ID') || '';
       const keySecret = settings.razorpay_key_secret || Deno.env.get('RAZORPAY_KEY_SECRET') || '';
+      let resolvedPaymentMethod = isCodOrder ? 'COD' : String(payment_method || 'Razorpay');
+      let upiTxnId = '';
+      let paymentRef = '';
 
       if (!isCodOrder) {
         if (!keySecret) {
@@ -951,6 +1054,17 @@ Deno.serve(async (req: Request) => {
         if (expectedSig !== razorpay_signature) {
           return json({ error: 'Payment signature verification failed.' }, 400);
         }
+
+        const rzpMeta = await fetchRazorpayPaymentMeta(String(payment_id), keyId, keySecret);
+        resolvedPaymentMethod = rzpMeta.methodLabel || resolvedPaymentMethod;
+        upiTxnId = rzpMeta.upiTxnId || '';
+        paymentRef = [
+          upiTxnId ? `UPI Txn: ${upiTxnId}` : '',
+          rzpMeta.vpa ? `VPA: ${rzpMeta.vpa}` : '',
+          String(payment_id || '')
+        ]
+          .filter(Boolean)
+          .join(' · ');
       }
 
       const orderNumber = `UF-${Math.floor(100000 + Math.random() * 900000)}`;
@@ -960,7 +1074,10 @@ Deno.serve(async (req: Request) => {
       const finalGatewayOrderId = isCodOrder ? '' : String(gateway_order_id || '');
 
       const signedInCustomer = await getAuthenticatedCustomer(req);
-      let accountResult: { customer: any; isNew: boolean } = { customer: null, isNew: false };
+      let accountResult: { customer: any; isNew: boolean; generatedPassword?: string } = {
+        customer: null,
+        isNew: false
+      };
 
       if (signedInCustomer) {
         await supabase
@@ -1002,9 +1119,12 @@ Deno.serve(async (req: Request) => {
             .eq('id', existingMatch.id)
             .single();
           accountResult = { customer: refreshed, isNew: false };
-        } else if (account_password && String(account_password).trim().length >= 4) {
+        } else if (String(email || '').trim() || String(phone || '').trim()) {
           const code = await generateCustomerCode();
-          const chosen = String(account_password).trim();
+          const chosen =
+            account_password && String(account_password).trim().length >= 4
+              ? String(account_password).trim()
+              : generateReadablePassword(String(phone || ''));
           const { data: createdCust, error: custErr } = await supabase
             .from('customers')
             .insert({
@@ -1023,7 +1143,7 @@ Deno.serve(async (req: Request) => {
             .select()
             .single();
           if (custErr) throw custErr;
-          accountResult = { customer: createdCust, isNew: true };
+          accountResult = { customer: createdCust, isNew: true, generatedPassword: chosen };
         }
       }
 
@@ -1115,10 +1235,12 @@ Deno.serve(async (req: Request) => {
           promo_code: appliedPromoCode,
           shipping,
           total,
-          payment_method: payment_method || 'UPI',
+          payment_method: resolvedPaymentMethod,
           payment_status: paymentStatus,
           payment_id: finalPaymentId,
           gateway_order_id: finalGatewayOrderId,
+          upi_transaction_id: upiTxnId,
+          auto_created_account: Boolean(accountResult?.isNew),
           customer_id: accountResult?.customer?.id || null,
           order_status: initialStatus,
           tracking_url: settings.courier_tracking_url || 'https://www.tpcglobe.com/',
@@ -1129,10 +1251,88 @@ Deno.serve(async (req: Request) => {
         .single();
       if (orderErr) throw orderErr;
 
+      // Auto-generate commercial 18% GST invoice (9% CGST + 9% SGST inclusive) in Supabase ERP
+      let generatedInvoice: any = null;
+      try {
+        const { invoiceNumber } = await generateNextInvoiceNumber();
+        const invoiceItems = verifiedItems.map((it: any) => ({
+          productId: it.productId || null,
+          variantId: it.variantId || null,
+          sku: it.sku || (it.type === 'box' ? 'UF-BOX' : ''),
+          name: it.variantLabel ? `${it.name} (${it.variantLabel})` : it.name,
+          qty: Number(it.qty || 1),
+          price: Number(it.price || 0)
+        }));
+        const defaultGstRate = Number(settings.erp_default_tax ?? 18);
+        const gst = computeCommercialGst({
+          subtotal,
+          discountAmount: discount,
+          shipping,
+          taxPct: defaultGstRate,
+          taxInclusive: true
+        });
+        const discountPctVal = subtotal > 0 ? round2((discount / subtotal) * 100) : 0;
+        const fullAddr = [address, city, state, pincode].filter(Boolean).join(', ');
+        const { data: invRow, error: invErr } = await supabase
+          .from('erp_invoices')
+          .insert({
+            invoice_number: invoiceNumber,
+            record_type: 'invoice',
+            channel: 'Website (Live)',
+            order_ref: orderNumber,
+            payment_mode: resolvedPaymentMethod,
+            payment_ref: paymentRef || finalPaymentId,
+            upi_transaction_id: upiTxnId,
+            customer_name: String(customer_name).trim() || 'Website Customer',
+            customer_phone: String(phone).trim(),
+            customer_address: fullAddr,
+            items_json: JSON.stringify(invoiceItems),
+            subtotal: gst.subtotal,
+            discount_pct: discountPctVal,
+            discount_amount: gst.discountAmount,
+            tax_pct: gst.taxPct,
+            tax_inclusive: true,
+            taxable_amount: gst.taxableAmount,
+            cgst_amount: gst.cgstAmount,
+            sgst_amount: gst.sgstAmount,
+            shipping: gst.shipping,
+            grand_total: gst.grandTotal,
+            deduct_stock: false,
+            invoiced: true,
+            website_order_id: createdOrder.id
+          })
+          .select()
+          .single();
+        if (!invErr && invRow) {
+          await supabase
+            .from('orders')
+            .update({ invoice_number: invRow.invoice_number })
+            .eq('id', createdOrder.id);
+          createdOrder.invoice_number = invRow.invoice_number;
+          generatedInvoice = {
+            id: invRow.id,
+            invoiceNumber: invRow.invoice_number,
+            channel: invRow.channel,
+            orderRef: invRow.order_ref,
+            paymentMode: invRow.payment_mode,
+            paymentRef: invRow.payment_ref,
+            upiTransactionId: invRow.upi_transaction_id,
+            ...gst
+          };
+        }
+      } catch (autoInvErr) {
+        console.error('Auto website invoice error:', autoInvErr);
+      }
+
       const accountPayload =
         accountResult?.isNew && accountResult?.customer
           ? {
               customer_code: accountResult.customer.customer_code,
+              username:
+                accountResult.customer.email ||
+                accountResult.customer.phone ||
+                accountResult.customer.customer_code,
+              temp_password: accountResult.generatedPassword || accountResult.customer.temp_password || '',
               email: accountResult.customer.email,
               phone: accountResult.customer.phone,
               is_new: true,
@@ -1153,10 +1353,94 @@ Deno.serve(async (req: Request) => {
             customer_code: accountResult?.customer?.customer_code || '',
             items: JSON.parse(createdOrder.items_json)
           },
-          account: accountPayload
+          account: accountPayload,
+          invoice: generatedInvoice
         },
         201
       );
+    }
+
+    if (method === 'GET' && route.startsWith('/orders/invoice/')) {
+      const orderNum = decodeURIComponent(route.slice('/orders/invoice/'.length)).trim().toUpperCase();
+      if (!orderNum) return json({ error: 'Order number is required.' }, 400);
+
+      const { data: ord } = await supabase
+        .from('orders')
+        .select('*')
+        .ilike('order_number', orderNum)
+        .limit(1)
+        .maybeSingle();
+      if (!ord) return json({ error: 'Invoice not found for that order number.' }, 404);
+
+      const [{ data: inv }, map] = await Promise.all([
+        supabase
+          .from('erp_invoices')
+          .select('*')
+          .or(`website_order_id.eq.${ord.id},order_ref.ilike.${ord.order_number}`)
+          .eq('record_type', 'invoice')
+          .order('id', { ascending: false })
+          .limit(1)
+          .maybeSingle(),
+        getSettingsMap()
+      ]);
+
+      const defaultRate = Number(inv?.tax_pct ?? map.erp_default_tax ?? 18);
+      const gst = computeCommercialGst({
+        subtotal: Number(inv?.subtotal ?? ord.subtotal ?? 0),
+        discountAmount: Number(inv?.discount_amount ?? ord.discount ?? 0),
+        shipping: Number(inv?.shipping ?? ord.shipping ?? 0),
+        taxPct: defaultRate,
+        taxInclusive: inv?.tax_inclusive !== false
+      });
+
+      const items = (() => {
+        try {
+          if (inv?.items_json) return JSON.parse(inv.items_json);
+          return JSON.parse(ord.items_json || '[]').map((it: any) => ({
+            productId: it.productId,
+            variantId: it.variantId,
+            sku: it.sku || '',
+            name: it.variantLabel ? `${it.name} (${it.variantLabel})` : it.name,
+            qty: Number(it.qty || 1),
+            price: Number(it.price || 0)
+          }));
+        } catch {
+          return [];
+        }
+      })();
+
+      return json({
+        invoice: {
+          invoiceNumber: inv?.invoice_number || ord.invoice_number || `INV-${ord.id}`,
+          orderNumber: ord.order_number,
+          date: inv?.created_at || ord.created_at,
+          channel: inv?.channel || 'Website (Live)',
+          paymentMode: inv?.payment_mode || ord.payment_method || 'Razorpay',
+          paymentStatus: ord.payment_status || 'paid',
+          paymentId: ord.payment_id || '',
+          upiTransactionId: inv?.upi_transaction_id || ord.upi_transaction_id || '',
+          paymentRef: inv?.payment_ref || ord.upi_transaction_id || ord.payment_id || '',
+          customerName: inv?.customer_name || ord.customer_name || '',
+          customerPhone: inv?.customer_phone || ord.phone || '',
+          customerEmail: ord.email || '',
+          customerAddress:
+            inv?.customer_address ||
+            [ord.address, ord.city, ord.state, ord.pincode].filter(Boolean).join(', '),
+          customerState: ord.state || '',
+          promoCode: ord.promo_code || '',
+          items,
+          ...gst
+        },
+        business: {
+          bizName: map.erp_biz_name || 'Universal Fragrance',
+          bizAddress: map.erp_biz_address || map.store_address || '',
+          bizState: map.erp_biz_state || '',
+          bizPhone: map.erp_biz_phone || map.whatsapp_display || '',
+          bizEmail: map.contact_email || '',
+          bizTaxId: map.erp_biz_tax_id || '',
+          currency: map.erp_currency || '₹'
+        }
+      });
     }
 
     if (method === 'GET' && route.startsWith('/orders/track/')) {
@@ -1331,7 +1615,7 @@ Deno.serve(async (req: Request) => {
           return json({ error: 'Current password is incorrect.' }, 400);
         }
         nextHash = hashPassword(trimmedNew);
-        nextTemp = trimmedNew;
+        nextTemp = '';
       }
 
       const { data: updated, error: updErr } = await supabase
@@ -2351,43 +2635,71 @@ Deno.serve(async (req: Request) => {
           };
         });
 
-        const invoices = (invRows || []).map((r: any) => ({
-          id: r.id,
-          invoiceNumber: r.invoice_number,
-          recordType: r.record_type || 'invoice',
-          channel: r.channel || 'Offline Store',
-          orderRef: r.order_ref || '',
-          paymentMode: r.payment_mode || 'UPI / QR',
-          customerName: r.customer_name || 'Walk-in Customer',
-          customerPhone: r.customer_phone || '',
-          customerAddress: r.customer_address || '',
-          items: (() => {
-            try {
-              return JSON.parse(r.items_json || '[]');
-            } catch {
-              return [];
-            }
-          })(),
-          subtotal: Number(r.subtotal || 0),
-          discountPct: Number(r.discount_pct || 0),
-          taxPct: Number(r.tax_pct || 0),
-          shipping: Number(r.shipping || 0),
-          grandTotal: Number(r.grand_total || 0),
-          deductStock: Boolean(r.deduct_stock),
-          invoiced: Boolean(r.invoiced),
-          websiteOrderId: r.website_order_id || null,
-          date: r.created_at
-        }));
+        const invoices = (invRows || []).map((r: any) => {
+          const fallbackGst = computeCommercialGst({
+            subtotal: Number(r.subtotal || 0),
+            discountAmount:
+              r.discount_amount !== undefined && r.discount_amount !== null && Number(r.discount_amount) > 0
+                ? Number(r.discount_amount)
+                : round2(Number(r.subtotal || 0) * (Number(r.discount_pct || 0) / 100)),
+            shipping: Number(r.shipping || 0),
+            taxPct: Number(r.tax_pct ?? 18),
+            taxInclusive: r.tax_inclusive !== false
+          });
+          const taxableAmount =
+            Number(r.taxable_amount || 0) > 0 ? Number(r.taxable_amount) : fallbackGst.taxableAmount;
+          const cgstAmount =
+            Number(r.cgst_amount || 0) > 0 ? Number(r.cgst_amount) : fallbackGst.cgstAmount;
+          const sgstAmount =
+            Number(r.sgst_amount || 0) > 0 ? Number(r.sgst_amount) : fallbackGst.sgstAmount;
+          return {
+            id: r.id,
+            invoiceNumber: r.invoice_number,
+            recordType: r.record_type || 'invoice',
+            channel: r.channel || 'Offline Store',
+            orderRef: r.order_ref || '',
+            paymentMode: r.payment_mode || 'UPI / QR',
+            paymentRef: r.payment_ref || '',
+            upiTransactionId: r.upi_transaction_id || '',
+            customerName: r.customer_name || 'Walk-in Customer',
+            customerPhone: r.customer_phone || '',
+            customerAddress: r.customer_address || '',
+            items: (() => {
+              try {
+                return JSON.parse(r.items_json || '[]');
+              } catch {
+                return [];
+              }
+            })(),
+            subtotal: Number(r.subtotal || 0),
+            discountPct: Number(r.discount_pct || 0),
+            discountAmount: Number(r.discount_amount || fallbackGst.discountAmount || 0),
+            taxPct: Number(r.tax_pct || 0),
+            taxInclusive: r.tax_inclusive !== false,
+            taxableAmount,
+            cgstAmount,
+            sgstAmount,
+            shipping: Number(r.shipping || 0),
+            grandTotal: Number(r.grand_total || 0),
+            deductStock: Boolean(r.deduct_stock),
+            invoiced: Boolean(r.invoiced),
+            websiteOrderId: r.website_order_id || null,
+            date: r.created_at
+          };
+        });
 
         const mappedWebsiteOrders = (webOrders || []).map((o: any) => ({
           id: `WEB-${o.id}`,
           websiteOrderId: o.id,
           orderNumber: o.order_number,
+          invoiceNumber: o.invoice_number || '',
           date: o.created_at,
           channel: 'Website (Live)',
           orderRef: o.order_number,
           paymentMode: o.payment_method || 'UPI',
           paymentStatus: o.payment_status || 'paid',
+          paymentId: o.payment_id || '',
+          upiTransactionId: o.upi_transaction_id || '',
           orderStatus: o.order_status || 'placed',
           customerName: o.customer_name || '',
           customerPhone: o.phone || '',
@@ -2421,6 +2733,7 @@ Deno.serve(async (req: Request) => {
           erpSettings: {
             bizName: map.erp_biz_name || 'Universal Fragrance',
             bizAddress: map.erp_biz_address || map.store_address || '',
+            bizState: map.erp_biz_state || '',
             bizPhone: map.erp_biz_phone || map.whatsapp_display || '',
             bizTaxId: map.erp_biz_tax_id || '',
             currency: map.erp_currency || '₹',
@@ -2758,11 +3071,20 @@ Deno.serve(async (req: Request) => {
           0
         );
         const discPct = Math.max(0, Math.min(100, Number(body.discountPct || 0)));
-        const taxPct = Math.max(0, Number(body.taxPct || 0));
+        const explicitDiscountAmt = Number(body.discountAmount || 0);
+        const discountAmt =
+          explicitDiscountAmt > 0 ? explicitDiscountAmt : round2(subtotal * (discPct / 100));
+        const taxPct = Math.max(0, Number(body.taxPct ?? 18));
+        const taxInclusive = body.taxInclusive !== false;
         const shipping = Math.max(0, Number(body.shipping || 0));
-        const taxable = Math.max(0, subtotal * (1 - discPct / 100));
-        const taxAmt = taxable * (taxPct / 100);
-        const grandTotal = Number((taxable + taxAmt + shipping).toFixed(2));
+        const gst = computeCommercialGst({
+          subtotal,
+          discountAmount: discountAmt,
+          shipping,
+          taxPct,
+          taxInclusive
+        });
+        const finalDiscPct = subtotal > 0 ? round2((gst.discountAmount / subtotal) * 100) : discPct;
 
         const { invoiceNumber } = await generateNextInvoiceNumber();
         const channel = String(body.channel || 'Offline Store').trim();
@@ -2790,6 +3112,9 @@ Deno.serve(async (req: Request) => {
           }
         }
 
+        const upiTxnId = String(body.upiTransactionId || '').trim();
+        const paymentRef = String(body.paymentRef || upiTxnId || '').trim();
+
         const { data: created, error } = await supabase
           .from('erp_invoices')
           .insert({
@@ -2798,15 +3123,22 @@ Deno.serve(async (req: Request) => {
             channel,
             order_ref: String(body.orderRef || '').trim(),
             payment_mode: String(body.paymentMode || 'UPI / QR').trim(),
+            payment_ref: paymentRef,
+            upi_transaction_id: upiTxnId,
             customer_name: String(body.customerName || 'Walk-in Customer').trim() || 'Walk-in Customer',
             customer_phone: String(body.customerPhone || '').trim(),
             customer_address: String(body.customerAddress || '').trim(),
             items_json: JSON.stringify(items),
-            subtotal,
-            discount_pct: discPct,
-            tax_pct: taxPct,
-            shipping,
-            grand_total: grandTotal,
+            subtotal: gst.subtotal,
+            discount_pct: finalDiscPct,
+            discount_amount: gst.discountAmount,
+            tax_pct: gst.taxPct,
+            tax_inclusive: gst.taxInclusive,
+            taxable_amount: gst.taxableAmount,
+            cgst_amount: gst.cgstAmount,
+            sgst_amount: gst.sgstAmount,
+            shipping: gst.shipping,
+            grand_total: gst.grandTotal,
             deduct_stock: deductStock,
             invoiced: true,
             website_order_id: body.websiteOrderId ? Number(body.websiteOrderId) : null
@@ -2814,6 +3146,13 @@ Deno.serve(async (req: Request) => {
           .select()
           .single();
         if (error) throw error;
+
+        if (body.websiteOrderId) {
+          await supabase
+            .from('orders')
+            .update({ invoice_number: created.invoice_number })
+            .eq('id', Number(body.websiteOrderId));
+        }
 
         if (Array.isArray(body.linkedDispatchIds) && body.linkedDispatchIds.length > 0) {
           await supabase
@@ -2831,13 +3170,20 @@ Deno.serve(async (req: Request) => {
               channel: created.channel,
               orderRef: created.order_ref,
               paymentMode: created.payment_mode,
+              paymentRef: created.payment_ref || '',
+              upiTransactionId: created.upi_transaction_id || '',
               customerName: created.customer_name,
               customerPhone: created.customer_phone,
               customerAddress: created.customer_address,
               items,
               subtotal: Number(created.subtotal),
               discountPct: Number(created.discount_pct),
+              discountAmount: Number(created.discount_amount || gst.discountAmount),
               taxPct: Number(created.tax_pct),
+              taxInclusive: Boolean(created.tax_inclusive),
+              taxableAmount: Number(created.taxable_amount || gst.taxableAmount),
+              cgstAmount: Number(created.cgst_amount || gst.cgstAmount),
+              sgstAmount: Number(created.sgst_amount || gst.sgstAmount),
               shipping: Number(created.shipping),
               grandTotal: Number(created.grand_total),
               date: created.created_at
@@ -2863,6 +3209,7 @@ Deno.serve(async (req: Request) => {
         const mapping: Record<string, string> = {
           bizName: 'erp_biz_name',
           bizAddress: 'erp_biz_address',
+          bizState: 'erp_biz_state',
           bizPhone: 'erp_biz_phone',
           bizTaxId: 'erp_biz_tax_id',
           currency: 'erp_currency',
