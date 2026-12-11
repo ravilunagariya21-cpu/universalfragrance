@@ -298,7 +298,7 @@ export function BoxBuilder() {
               </div>
             </div>
 
-            <div className="pt-4 border-t border-[#E2E8DA] flex items-end justify-between gap-4">
+            <div className="pt-4 border-t border-[#E2E8DA] flex flex-wrap items-end justify-between gap-3 sm:gap-4">
               <div>
                 <p className="text-xs text-[#53604E]">
                   {boxCount}-item combo ({activeDiscountPct}% OFF on total)

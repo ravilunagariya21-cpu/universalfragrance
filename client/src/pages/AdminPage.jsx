@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ExternalLink, LogOut } from 'lucide-react';
 import '../styles/erp.css';
@@ -20,6 +20,7 @@ import { ErpAnalyticsView } from '../components/admin/erp/ErpAnalyticsView';
 import { ErpMetaAdsView } from '../components/admin/erp/ErpMetaAdsView';
 import { ErpLabelsView } from '../components/admin/erp/ErpLabelsView';
 import { ErpLogsView } from '../components/admin/erp/ErpLogsView';
+import { ErpTeamAuditView } from '../components/admin/erp/ErpTeamAuditView';
 import { ErpBackupSettingsView } from '../components/admin/erp/ErpBackupSettingsView';
 import {
   ErpPrintArea,
@@ -44,6 +45,7 @@ const VIEW_META = {
   banners: ['Home Banners', 'Edit rotating homepage hero banners'],
   reels: ['Reels & Collabs', 'Manage Instagram reels & video showcase'],
   promos: ['Promo & Gift Cards', 'Manage store discount codes and gift vouchers'],
+  team_audit: ['Admin IDs & Audit Log', 'Create staff Admin IDs and track who updated stock, orders & invoices'],
   settings: ['Settings & Backup', 'Business GST profile, Razorpay, COD toggle & Supabase JSON backup']
 };
 
@@ -67,14 +69,28 @@ const WEBSITE_NAV_ITEMS = [
   { id: 'banners', icon: '▣', label: 'Home Banners' },
   { id: 'reels', icon: '▶', label: 'Reels & Collabs' },
   { id: 'promos', icon: '★', label: 'Promo & Gift Cards' },
+  { id: 'team_audit', icon: '⚿', label: 'Admin IDs & Audit' },
   { id: 'settings', icon: '⚙', label: 'Settings & Backup' }
 ];
 
 export function AdminPage() {
   const { refreshCatalog, showToast, settings: globalSettings } = useStore();
   const [token, setToken] = useState(() => sessionStorage.getItem('uf_admin_token') || '');
+  const [adminIdInput, setAdminIdInput] = useState('');
   const [password, setPassword] = useState('');
   const [authError, setAuthError] = useState('');
+  const [currentAdmin, setCurrentAdmin] = useState(() => {
+    try {
+      const saved = sessionStorage.getItem('uf_admin_actor');
+      return saved ? JSON.parse(saved) : { adminCode: 'OWNER', adminName: 'Store Owner', adminRole: 'owner' };
+    } catch {
+      return { adminCode: 'OWNER', adminName: 'Store Owner', adminRole: 'owner' };
+    }
+  });
+  const [autoRefresh, setAutoRefresh] = useState(true);
+  const [lastLiveSyncAt, setLastLiveSyncAt] = useState(null);
+  const syncInFlightRef = useRef(false);
+  const prevOrderCountRef = useRef(null);
 
   const [erpTheme, setErpTheme] = useState(
     () => localStorage.getItem('uf_erp_theme') || 'sage-light'
@@ -112,6 +128,8 @@ export function AdminPage() {
   const [metaAdsData, setMetaAdsData] = useState(null);
   const [metaPreset, setMetaPreset] = useState('last_7d');
   const [metaLoading, setMetaLoading] = useState(false);
+  const [adminUsers, setAdminUsers] = useState([]);
+  const [auditLogs, setAuditLogs] = useState([]);
 
   // Shared interactive state across ERP tabs
   const [packSession, setPackSession] = useState([]);
@@ -128,9 +146,9 @@ export function AdminPage() {
   };
 
   const loadMetaAds = useCallback(
-    async (preset = 'last_7d') => {
+    async (preset = 'last_7d', opts = {}) => {
       if (!token) return;
-      setMetaLoading(true);
+      if (!opts.silent) setMetaLoading(true);
       try {
         const headers = { Authorization: `Bearer ${token}` };
         const [cfgRes, insRes] = await Promise.all([
@@ -142,63 +160,101 @@ export function AdminPage() {
       } catch (err) {
         console.error('Meta Ads load error', err);
       } finally {
-        setMetaLoading(false);
+        if (!opts.silent) setMetaLoading(false);
       }
     },
     [token]
   );
 
-  const loadAdminData = useCallback(async () => {
-    if (!token) return;
-    try {
-      const headers = { Authorization: `Bearer ${token}` };
-      const [prodRes, ordRes, custRes, banRes, reelRes, promoRes, erpRes] = await Promise.all([
-        fetch('/api/admin/products', { headers }),
-        fetch('/api/admin/orders', { headers }),
-        fetch('/api/admin/customers', { headers }),
-        fetch('/api/admin/banners', { headers }),
-        fetch('/api/admin/reels', { headers }),
-        fetch('/api/admin/promos', { headers }),
-        fetch('/api/admin/erp/overview', { headers })
-      ]);
+  const loadAdminData = useCallback(
+    async ({ silent = false } = {}) => {
+      if (!token || syncInFlightRef.current) return;
+      syncInFlightRef.current = true;
+      try {
+        const headers = { Authorization: `Bearer ${token}` };
+        const [prodRes, ordRes, custRes, banRes, reelRes, promoRes, erpRes, usersRes] =
+          await Promise.all([
+            fetch('/api/admin/products', { headers }),
+            fetch('/api/admin/orders', { headers }),
+            fetch('/api/admin/customers', { headers }),
+            fetch('/api/admin/banners', { headers }),
+            fetch('/api/admin/reels', { headers }),
+            fetch('/api/admin/promos', { headers }),
+            fetch('/api/admin/erp/overview', { headers }),
+            fetch('/api/admin/users', { headers })
+          ]);
 
-      if (prodRes.status === 401 || ordRes.status === 401 || erpRes.status === 401) {
-        sessionStorage.removeItem('uf_admin_token');
-        setToken('');
-        return;
+        if (prodRes.status === 401 || ordRes.status === 401 || erpRes.status === 401) {
+          sessionStorage.removeItem('uf_admin_token');
+          sessionStorage.removeItem('uf_admin_actor');
+          setToken('');
+          return;
+        }
+
+        const [pData, oData, cData, bData, rData, prData, erpData, uData] = await Promise.all([
+          prodRes.json(),
+          ordRes.json(),
+          custRes.json(),
+          banRes.json(),
+          reelRes.json(),
+          promoRes.json(),
+          erpRes.json(),
+          usersRes.ok ? usersRes.json() : Promise.resolve({})
+        ]);
+
+        const nextOrders = oData.orders || [];
+        if (
+          silent &&
+          prevOrderCountRef.current !== null &&
+          nextOrders.length > prevOrderCountRef.current
+        ) {
+          showToast(`New website order received! (${nextOrders[0]?.order_number || 'Updated live'})`);
+        }
+        prevOrderCountRef.current = nextOrders.length;
+
+        setAdminProducts(pData.products || []);
+        setOrders(nextOrders);
+        setCustomers(cData.customers || []);
+        setBanners(bData.banners || []);
+        setReels(rData.reels || []);
+        setPromos(prData.promos || []);
+
+        setSkus(erpData.skus || []);
+        setErpInvoices(erpData.invoices || []);
+        setStockLogs(erpData.logs || []);
+        setWebsiteOrdersErp(erpData.websiteOrders || []);
+        if (erpData.erpSettings) setErpSettings(erpData.erpSettings);
+        if (Array.isArray(uData.users)) setAdminUsers(uData.users);
+        if (Array.isArray(uData.auditLogs)) setAuditLogs(uData.auditLogs);
+        if (uData.currentAdmin) {
+          setCurrentAdmin(uData.currentAdmin);
+          sessionStorage.setItem('uf_admin_actor', JSON.stringify(uData.currentAdmin));
+        }
+
+        await loadMetaAds(metaPreset, { silent });
+        setLastLiveSyncAt(new Date());
+      } catch (err) {
+        console.error('Admin/ERP load error', err);
+      } finally {
+        syncInFlightRef.current = false;
       }
-
-      const [pData, oData, cData, bData, rData, prData, erpData] = await Promise.all([
-        prodRes.json(),
-        ordRes.json(),
-        custRes.json(),
-        banRes.json(),
-        reelRes.json(),
-        promoRes.json(),
-        erpRes.json()
-      ]);
-
-      setAdminProducts(pData.products || []);
-      setOrders(oData.orders || []);
-      setCustomers(cData.customers || []);
-      setBanners(bData.banners || []);
-      setReels(rData.reels || []);
-      setPromos(prData.promos || []);
-
-      setSkus(erpData.skus || []);
-      setErpInvoices(erpData.invoices || []);
-      setStockLogs(erpData.logs || []);
-      setWebsiteOrdersErp(erpData.websiteOrders || []);
-      if (erpData.erpSettings) setErpSettings(erpData.erpSettings);
-      loadMetaAds('last_7d');
-    } catch (err) {
-      console.error('Admin/ERP load error', err);
-    }
-  }, [token, loadMetaAds]);
+    },
+    [token, metaPreset, loadMetaAds, showToast]
+  );
 
   useEffect(() => {
-    loadAdminData();
+    loadAdminData({ silent: false });
   }, [loadAdminData]);
+
+  // 5-second automatic silent live refresh across Dashboard, Orders, Stock, Invoices & Meta Ads
+  useEffect(() => {
+    if (!token || !autoRefresh) return undefined;
+    const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      loadAdminData({ silent: true });
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [token, autoRefresh, loadAdminData]);
 
   const handleRefreshAll = useCallback(async () => {
     await Promise.all([loadAdminData(), refreshCatalog()]);
@@ -255,7 +311,10 @@ export function AdminPage() {
       const res = await fetch('/api/admin/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pin: password })
+        body: JSON.stringify({
+          adminId: adminIdInput.trim(),
+          pin: password
+        })
       });
       const text = await res.text();
       let data = {};
@@ -265,10 +324,14 @@ export function AdminPage() {
         throw new Error('Admin API unavailable. Please check Supabase Edge Function.');
       }
       if (!res.ok) {
-        setAuthError(data.error || 'Incorrect password.');
+        setAuthError(data.error || 'Incorrect Admin ID or password.');
         return;
       }
       sessionStorage.setItem('uf_admin_token', data.token);
+      if (data.admin) {
+        sessionStorage.setItem('uf_admin_actor', JSON.stringify(data.admin));
+        setCurrentAdmin(data.admin);
+      }
       setToken(data.token);
       setPassword('');
     } catch (err) {
@@ -278,22 +341,36 @@ export function AdminPage() {
 
   const handleLogout = () => {
     sessionStorage.removeItem('uf_admin_token');
+    sessionStorage.removeItem('uf_admin_actor');
+    prevOrderCountRef.current = null;
     setToken('');
   };
 
   if (!token) {
     return (
       <div className="erp-scope" data-erp-theme={erpTheme}>
-        <main className="erp-page-bg flex items-center justify-center px-4 py-12">
-          <div className="erp-card" style={{ width: '100%', maxWidth: 400, padding: 30 }}>
+        <main className="erp-page-bg flex items-center justify-center px-4 py-12" style={{ overflowY: 'auto' }}>
+          <div className="erp-card" style={{ width: '100%', maxWidth: 420, padding: 30 }}>
             <div className="mb-5">
               <BrandLogo />
             </div>
             <p className="erp-hint" style={{ fontSize: 13 }}>
-              Universal Fragrance ERP &amp; Store Admin — enter your PIN to continue.
+              Universal Fragrance ERP &amp; Store Admin — enter your Staff Admin ID (or leave blank for Owner) &amp; PIN.
             </p>
 
             <form onSubmit={handleLogin} className="mt-6 erp-view" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+              <div className="erp-form-group" style={{ marginBottom: 0 }}>
+                <label htmlFor="admin-id-input">Admin ID (Optional for Owner)</label>
+                <input
+                  id="admin-id-input"
+                  type="text"
+                  value={adminIdInput}
+                  onChange={(e) => setAdminIdInput(e.target.value.toUpperCase())}
+                  placeholder="OWNER or Staff ID (e.g. RAVI)"
+                  autoComplete="username"
+                />
+              </div>
+
               <div className="erp-form-group" style={{ marginBottom: 0 }}>
                 <label htmlFor="admin-password">Admin Password / PIN</label>
                 <input
@@ -303,6 +380,7 @@ export function AdminPage() {
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="••••••••"
+                  autoComplete="current-password"
                 />
               </div>
 
@@ -386,6 +464,16 @@ export function AdminPage() {
             </nav>
 
             <div className="erp-sidebar-footer">
+              <div
+                className="erp-palette-mini"
+                style={{ justifyContent: 'space-between', marginBottom: 6 }}
+                title={`Signed in as ${currentAdmin.adminName} (${currentAdmin.adminRole})`}
+              >
+                <span style={{ fontWeight: 700 }}>ID: {currentAdmin.adminCode}</span>
+                <span style={{ opacity: 0.85, textTransform: 'uppercase', fontSize: 9.5 }}>
+                  {currentAdmin.adminRole}
+                </span>
+              </div>
               <div className="erp-palette-mini" title="Active Color Chart: Sage #9CAF88 · Off-White #F7F5EF · Tomato Red #E8412C">
                 <span className="erp-palette-dot" style={{ background: '#9CAF88' }} />
                 <span className="erp-palette-dot" style={{ background: '#F7F5EF' }} />
@@ -439,6 +527,19 @@ export function AdminPage() {
               </div>
 
               <div className="erp-topbar-actions">
+                <button
+                  type="button"
+                  className={`erp-live-pill ${autoRefresh ? '' : 'paused'}`}
+                  onClick={() => setAutoRefresh((v) => !v)}
+                  title={
+                    lastLiveSyncAt
+                      ? `Last live sync: ${lastLiveSyncAt.toLocaleTimeString('en-IN')} — click to ${autoRefresh ? 'pause' : 'resume'}`
+                      : 'Click to toggle 5-second auto-refresh'
+                  }
+                >
+                  <span className="erp-live-dot" />
+                  <span>{autoRefresh ? 'Live 5s' : 'Paused'}</span>
+                </button>
                 <div className="erp-quick-scan-bar">
                   <span className="erp-scan-dot" />
                   <input
@@ -563,6 +664,7 @@ export function AdminPage() {
                   metaData={metaAdsData}
                   metaPreset={metaPreset}
                   metaLoading={metaLoading}
+                  autoRefreshEnabled={autoRefresh}
                   websiteOrders={websiteOrdersErp}
                   currency={currency}
                   token={token}
@@ -571,6 +673,17 @@ export function AdminPage() {
                     loadMetaAds(nextPreset);
                   }}
                   onRefreshMeta={loadMetaAds}
+                  showToast={showToast}
+                />
+              )}
+
+              {activeView === 'team_audit' && (
+                <ErpTeamAuditView
+                  adminUsers={adminUsers}
+                  auditLogs={auditLogs}
+                  currentAdmin={currentAdmin}
+                  token={token}
+                  onRefresh={handleRefreshAll}
                   showToast={showToast}
                 />
               )}

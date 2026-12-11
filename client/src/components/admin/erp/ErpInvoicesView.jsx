@@ -661,6 +661,15 @@ export function ErpInvoicesView({
                       Taxable: {formatErpMoney(inv.taxableAmount || gstSummary.taxableAmount, currency)} ·{' '}
                       CGST {gstSummary.cgstPct}%: {formatErpMoney(inv.cgstAmount || gstSummary.cgstAmount, currency)} ·{' '}
                       SGST {gstSummary.sgstPct}%: {formatErpMoney(inv.sgstAmount || gstSummary.sgstAmount, currency)}
+                      {inv.createdById ? (
+                        <>
+                          <br />
+                          <span className="erp-mono" style={{ fontSize: 11 }}>
+                            Logged by: {inv.createdById}
+                            {inv.createdByName ? ` (${inv.createdByName})` : ''}
+                          </span>
+                        </>
+                      ) : null}
                     </div>
                     <div className="erp-btn-group">
                       <button

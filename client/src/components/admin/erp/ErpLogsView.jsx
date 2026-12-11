@@ -38,6 +38,7 @@ export function ErpLogsView({ logs = [] }) {
                 <th>Change</th>
                 <th>New Stock</th>
                 <th>Channel / Note</th>
+                <th>Updated By</th>
               </tr>
             </thead>
             <tbody>
@@ -66,11 +67,20 @@ export function ErpLogsView({ logs = [] }) {
                       <strong>{l.new_stock}</strong>
                     </td>
                     <td>{l.note || l.channel}</td>
+                    <td>
+                      {l.admin_code ? (
+                        <span className="erp-badge erp-badge-accent" title={l.admin_name || l.admin_code}>
+                          {l.admin_code}
+                        </span>
+                      ) : (
+                        <span className="erp-hint">System</span>
+                      )}
+                    </td>
                   </tr>
                 ))
               ) : (
                 <tr>
-                  <td colSpan={6}>
+                  <td colSpan={7}>
                     <div className="erp-empty-state">
                       No stock movements recorded yet. Pack &amp; Scan, Restock, Invoices, or Website Orders will appear here automatically.
                     </div>

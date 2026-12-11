@@ -35,6 +35,7 @@ export function ErpMetaAdsView({
   metaData = null,
   metaPreset = 'last_7d',
   metaLoading = false,
+  autoRefreshEnabled = true,
   websiteOrders = [],
   currency = '₹',
   token,
@@ -86,19 +87,21 @@ export function ErpMetaAdsView({
           ? Number(d.clicks || 0)
           : chartMetric === 'impressions'
           ? Number(d.impressions || 0)
+          : chartMetric === 'purchases'
+          ? Number(d.purchases || 0)
           : Number(d.spend || 0)
       ]),
     [daily, chartMetric]
   );
 
-  const barEntries = useMemo(
-    () =>
-      daily.slice(-7).map((d) => [
-        d.label || d.date,
-        Number(d.clicks || 0)
-      ]),
-    [daily]
-  );
+  const barEntries = useMemo(() => {
+    if (campaigns.length > 0) {
+      return campaigns
+        .slice(0, 6)
+        .map((c) => [c.name, chartMetric === 'clicks' ? Number(c.clicks || 0) : Number(c.spend || 0)]);
+    }
+    return daily.slice(-7).map((d) => [d.label || d.date, Number(d.clicks || 0)]);
+  }, [campaigns, daily, chartMetric]);
 
   const websiteSalesInRange = useMemo(() => {
     const now = Date.now();
@@ -215,14 +218,57 @@ export function ErpMetaAdsView({
     }
   };
 
+  const funnelStages = useMemo(() => {
+    const impr = Number(range.impressions || 0);
+    const reach = Number(range.reach || 0);
+    const clicks = Number(range.clicks || 0);
+    const purchases = Number(range.purchases || 0);
+    const base = Math.max(impr, reach, clicks, purchases, 1);
+    return [
+      {
+        label: '1. Ad Views (Impressions)',
+        value: impr.toLocaleString('en-IN'),
+        pct: impr > 0 ? 100 : 0,
+        sub: `CPM ${formatErpMoney(range.cpm || 0, adCurrency)}`,
+        color: '#9CAF88'
+      },
+      {
+        label: '2. Unique People Reached',
+        value: reach.toLocaleString('en-IN'),
+        pct: impr > 0 ? Math.min(100, Math.round((reach / base) * 100)) : 0,
+        sub: impr > 0 ? `${((reach / Math.max(impr, 1)) * 100).toFixed(1)}% of views` : 'Awaiting Meta sync',
+        color: '#6E855D'
+      },
+      {
+        label: '3. Link Clicks & Traffic',
+        value: clicks.toLocaleString('en-IN'),
+        pct: impr > 0 ? Math.max(clicks > 0 ? 8 : 0, Math.min(100, Math.round((clicks / base) * 100))) : 0,
+        sub: `CTR ${range.ctr || 0}% • CPC ${formatErpMoney(range.cpc || 0, adCurrency)}`,
+        color: '#E8412C'
+      },
+      {
+        label: '4. Website Purchases (Conversions)',
+        value: String(purchases),
+        pct: impr > 0 ? Math.max(purchases > 0 ? 6 : 0, Math.min(100, Math.round((purchases / base) * 100))) : 0,
+        sub: `ROAS ${range.roas || 0}x • Tracked ${formatErpMoney(range.purchaseValue || 0, adCurrency)}`,
+        color: '#C93320'
+      }
+    ];
+  }, [range, adCurrency]);
+
+  const maxCampaignSpend = useMemo(
+    () => Math.max(1, ...campaigns.map((c) => Number(c.spend || 0))),
+    [campaigns]
+  );
+
   return (
     <div className="erp-view" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       {/* Filter & Sync Toolbar */}
       <div className="erp-card">
-        <div className="erp-toolbar" style={{ marginBottom: 0 }}>
+        <div className="erp-sales-filter-bar">
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <strong style={{ fontSize: 15 }}>Meta Marketing Performance</strong>
+              <strong style={{ fontSize: 15 }}>Meta Marketing Graphical Hub</strong>
               {metaData?.connected && !metaData?.error ? (
                 <span className="erp-badge erp-badge-success">
                   ● Live · {metaData?.account?.name || metaData.ad_account_id}
@@ -231,6 +277,9 @@ export function ErpMetaAdsView({
                 <span className="erp-badge erp-badge-danger">API Error — Check Token</span>
               ) : (
                 <span className="erp-badge erp-badge-warning">Not Connected Yet</span>
+              )}
+              {autoRefreshEnabled && (
+                <span className="erp-badge erp-badge-accent">↻ Auto-Sync 5s</span>
               )}
               {metaData?.last_synced_at && (
                 <span className="erp-hint">Synced: {formatIST(metaData.last_synced_at)}</span>
@@ -279,8 +328,8 @@ export function ErpMetaAdsView({
         )}
       </div>
 
-      {/* Live Meta Ads KPI Cards */}
-      <div className="erp-analytics-kpis" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(195px, 1fr))' }}>
+      {/* Live Meta Ads KPI Cards (3x2 Desktop / 2x3 Tablet & Wide Mobile) */}
+      <div className="erp-meta-kpis">
         <div className="erp-card erp-kpi-card">
           <div className="erp-kpi-label">Today&apos;s Ad Spend (आज का खर्चा)</div>
           <div className="erp-kpi-value" style={{ color: 'var(--accent)' }}>
@@ -338,18 +387,17 @@ export function ErpMetaAdsView({
         </div>
       </div>
 
-      {/* Daily Trend Charts */}
-      <div className="erp-analytics-charts-row">
+      {/* Daily Trend Charts + Graphical Ad Funnel */}
+      <div className="erp-meta-charts-row">
         <div className="erp-card">
-          <div className="erp-card-header">
-            <h3>
-              Daily Meta Ads Trend ({getPresetLabel(metaPreset)})
-            </h3>
+          <div className="erp-card-header" style={{ flexWrap: 'wrap' }}>
+            <h3>Daily Meta Ads Graph ({getPresetLabel(metaPreset)})</h3>
             <div className="erp-preset-pills">
               {[
                 { id: 'spend', label: 'Spend' },
                 { id: 'impressions', label: 'Views' },
-                { id: 'clicks', label: 'Clicks' }
+                { id: 'clicks', label: 'Clicks' },
+                { id: 'purchases', label: 'Purchases' }
               ].map((m) => (
                 <button
                   key={m.id}
@@ -369,7 +417,7 @@ export function ErpMetaAdsView({
               <div className="erp-empty-state">
                 {metaData?.connected
                   ? 'No daily Meta Ads activity recorded for this range yet.'
-                  : 'Connect your Meta Ads account below to see daily Spend, Views & Clicks charts.'}
+                  : 'Connect your Meta Ads account below to plot daily Spend, Views, Clicks & Purchases waves.'}
               </div>
             )}
           </div>
@@ -377,14 +425,129 @@ export function ErpMetaAdsView({
 
         <div className="erp-card">
           <div className="erp-card-header">
-            <h3>Recent Daily Clicks</h3>
+            <h3>Ad Funnel &amp; Efficiency</h3>
+            <span className="erp-ref-pill-tag">{metaData?.connected ? 'Live Funnel' : 'Ready'}</span>
+          </div>
+          <div className="erp-funnel-list">
+            {funnelStages.map((stage) => (
+              <div key={stage.label} className="erp-funnel-row">
+                <div className="erp-funnel-head">
+                  <strong>{stage.label}</strong>
+                  <span style={{ fontWeight: 800 }}>{stage.value}</span>
+                </div>
+                <div className="erp-funnel-track">
+                  <div
+                    className="erp-funnel-fill"
+                    style={{ width: `${stage.pct}%`, background: stage.color }}
+                  />
+                </div>
+                <div className="erp-hint" style={{ fontSize: 11, marginTop: 4 }}>
+                  {stage.sub}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Campaign Graphical Bars & Spend vs Store Revenue */}
+      <div className="erp-dashboard-grid">
+        <div className="erp-card">
+          <div className="erp-card-header">
+            <h3>{campaigns.length > 0 ? 'Campaign Spend Comparison' : 'Recent Daily Clicks Graph'}</h3>
             <span className="erp-ref-pill-tag">{metaData?.connected ? 'Meta API' : 'Pending'}</span>
           </div>
           <div className="erp-svg-chart-wrap">
             {barEntries.length ? (
               <SlimBarsChart entries={barEntries} />
             ) : (
-              <div className="erp-empty-state">Daily click breakdown appears here once connected.</div>
+              <div className="erp-empty-state">
+                Campaign &amp; daily click bar graph appears here once connected.
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="erp-card">
+          <div className="erp-card-header">
+            <h3>Spend vs Store Sales Ratio ({getPresetLabel(metaPreset)})</h3>
+            <span className="erp-badge erp-badge-accent">
+              Net: {formatErpMoney(websiteSalesInRange.revenue - range.spend, currency)}
+            </span>
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div>
+              <div className="erp-bar-item-head">
+                <span>Website Store Revenue ({websiteSalesInRange.count} orders)</span>
+                <strong>{formatErpMoney(websiteSalesInRange.revenue, currency)}</strong>
+              </div>
+              <div className="erp-bar-track" style={{ height: 12 }}>
+                <div
+                  className="erp-bar-fill"
+                  style={{
+                    width: `${Math.min(
+                      100,
+                      websiteSalesInRange.revenue > 0
+                        ? Math.round(
+                            (websiteSalesInRange.revenue /
+                              Math.max(websiteSalesInRange.revenue + range.spend, 1)) *
+                              100
+                          )
+                        : 0
+                    )}%`,
+                    background: '#9CAF88'
+                  }}
+                />
+              </div>
+            </div>
+            <div>
+              <div className="erp-bar-item-head">
+                <span>Meta Ad Spend ({getPresetLabel(metaPreset)})</span>
+                <strong style={{ color: 'var(--accent)' }}>
+                  {formatErpMoney(range.spend, adCurrency)}
+                </strong>
+              </div>
+              <div className="erp-bar-track" style={{ height: 12 }}>
+                <div
+                  className="erp-bar-fill"
+                  style={{
+                    width: `${Math.min(
+                      100,
+                      range.spend > 0
+                        ? Math.round(
+                            (range.spend /
+                              Math.max(websiteSalesInRange.revenue + range.spend, 1)) *
+                              100
+                          )
+                        : 0
+                    )}%`,
+                    background: '#E8412C'
+                  }}
+                />
+              </div>
+            </div>
+            {campaigns.length > 0 && (
+              <div style={{ paddingTop: 6, borderTop: '1px solid var(--border)' }}>
+                <div className="erp-hint" style={{ fontWeight: 600, marginBottom: 6 }}>
+                  Top Campaigns Share
+                </div>
+                {campaigns.slice(0, 3).map((c) => (
+                  <div key={c.id} style={{ marginBottom: 6 }}>
+                    <div className="erp-bar-item-head">
+                      <span className="truncate">{c.name}</span>
+                      <strong>
+                        {formatErpMoney(c.spend, adCurrency)} · {c.clicks} clicks
+                      </strong>
+                    </div>
+                    <div className="erp-bar-track">
+                      <div
+                        className="erp-bar-fill"
+                        style={{ width: `${Math.round((c.spend / maxCampaignSpend) * 100)}%` }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
             )}
           </div>
         </div>

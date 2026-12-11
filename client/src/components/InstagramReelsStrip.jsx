@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowUpRight, Film, Instagram, Play, Radio, RefreshCw, X } from 'lucide-react';
+import { ArrowUpRight, Film, Instagram, Play, X } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 
 const DEFAULT_IG_URL = 'https://www.instagram.com/universalfragrance_?knvt=aHNlb3lpdDExNnhk';
@@ -18,9 +18,8 @@ export function InstagramReelsStrip({
   productSlug = '',
   theme = null
 }) {
-  const { reels, reelsMeta, refreshLiveReels, settings } = useStore();
+  const { reels, settings } = useStore();
   const [activeReel, setActiveReel] = useState(null);
-  const [syncingNow, setSyncingNow] = useState(false);
 
   const hasReels = Array.isArray(reels) && reels.length > 0;
   if (!hasReels && variant !== 'home') return null;
@@ -51,12 +50,6 @@ export function InstagramReelsStrip({
   const instaUrl = settings.instagram_url || DEFAULT_IG_URL;
   const instaHandle = settings.instagram_handle || '@universalfragrance_';
 
-  const handleManualRefresh = async () => {
-    setSyncingNow(true);
-    await refreshLiveReels();
-    setTimeout(() => setSyncingNow(false), 500);
-  };
-
   return (
     <div
       className={
@@ -68,21 +61,13 @@ export function InstagramReelsStrip({
       <div className={variant === 'home' ? 'max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 mb-7' : 'mb-5'}>
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
           <div>
-            <div className="flex flex-wrap items-center gap-2 mb-1.5">
-              <p
-                className="text-[11px] font-bold tracking-[0.24em] uppercase flex items-center gap-1.5"
-                style={{ color: t.accent }}
-              >
-                <Instagram className="w-3.5 h-3.5" />
-                {variant === 'home' ? 'SEEN ON INSTAGRAM · REELS & COLLABS' : 'CREATOR REELS IN MOTION'}
-              </p>
-              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold">
-                <Radio className="w-2.5 h-2.5 animate-pulse" />
-                {reelsMeta?.instagram_live_connected
-                  ? `LIVE API · ${instaHandle}`
-                  : `REAL-TIME · ${instaHandle}`}
-              </span>
-            </div>
+            <p
+              className="text-[11px] font-bold tracking-[0.24em] uppercase flex items-center gap-1.5 mb-1.5"
+              style={{ color: t.accent }}
+            >
+              <Instagram className="w-3.5 h-3.5" />
+              {variant === 'home' ? 'SEEN ON INSTAGRAM · REELS & COLLABS' : 'CREATOR REELS IN MOTION'}
+            </p>
             <h3
               className={
                 variant === 'home'
@@ -92,27 +77,12 @@ export function InstagramReelsStrip({
               style={{ color: t.ink }}
             >
               {variant === 'home'
-                ? 'Live unboxing & scent reels from our community'
-                : 'Watch creator collaborations & real unboxing loops'}
+                ? 'Unboxing & scent stories from our community'
+                : 'Watch creator collaborations & real unboxing clips'}
             </h3>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
-            <button
-              type="button"
-              onClick={handleManualRefresh}
-              title="Refresh live reels feed"
-              style={{
-                backgroundColor: variant === 'home' ? '#F7F5EF' : t.cardBg,
-                borderColor: variant === 'home' ? '#D5DEC9' : t.border,
-                color: variant === 'home' ? '#1E261B' : t.ink
-              }}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border text-xs font-semibold hover:opacity-85 transition-opacity cursor-pointer"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${syncingNow ? 'animate-spin' : ''}`} />
-              Sync Feed
-            </button>
-
             <a
               href={instaUrl}
               target="_blank"
@@ -122,7 +92,7 @@ export function InstagramReelsStrip({
                 borderColor: variant === 'home' ? '#1E261B' : t.border,
                 color: variant === 'home' ? '#FFFFFF' : t.ink
               }}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-full border text-xs font-bold hover:opacity-90 transition-opacity"
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-full border text-xs font-bold hover:opacity-90 transition-opacity whitespace-nowrap shrink-0"
             >
               <Instagram className="w-3.5 h-3.5" />
               Follow {instaHandle}
@@ -149,8 +119,7 @@ export function InstagramReelsStrip({
                 </p>
                 <p className="text-xs sm:text-sm text-[#53604E] leading-relaxed">
                   Explore behind-the-scenes perfume blending, unboxing clips, and customer scent
-                  stories live on our official Instagram page — real reels appear here automatically
-                  once synced or uploaded.
+                  stories on our official Instagram page.
                 </p>
               </div>
             </div>

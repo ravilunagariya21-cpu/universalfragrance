@@ -677,12 +677,12 @@ export function CheckoutPage() {
                     <p className="text-xs text-[#53604E] mt-0.5">
                       {isLiveRazorpay
                         ? 'Instant verified checkout with GPay, PhonePe, Paytm, Visa, Mastercard & RuPay.'
-                        : 'Live Razorpay keys are awaiting setup in Admin Settings. You can still place COD orders if enabled.'}
+                        : 'Online payment is temporarily unavailable. Please choose Cash on Delivery below if enabled.'}
                     </p>
                   </div>
                 </div>
                 <span className="px-2.5 py-0.5 rounded-full bg-[#E7EDE0] text-[#E8412C] text-[10px] font-bold shrink-0">
-                  {isLiveRazorpay ? 'LIVE' : 'SETUP'}
+                  {isLiveRazorpay ? 'INSTANT' : 'OFFLINE'}
                 </span>
               </button>
 

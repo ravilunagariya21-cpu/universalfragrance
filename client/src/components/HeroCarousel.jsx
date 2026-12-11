@@ -73,26 +73,26 @@ export function HeroCarousel({ onSelectCategory }) {
             fetchPriority={idx === 0 ? 'high' : 'low'}
             className="w-full h-full object-cover object-center"
           />
-          <div className="absolute inset-0 bg-gradient-to-r from-[#9CAF88] via-[#9CAF88]/90 sm:via-[#9CAF88]/62 to-transparent" />
+          <div className="absolute inset-0 bg-gradient-to-r from-[#9CAF88]/95 via-[#9CAF88]/85 sm:via-[#9CAF88]/62 to-transparent" />
         </div>
       ))}
 
-      <div className="relative z-20 max-w-7xl mx-auto px-6 sm:px-16 lg:px-20 h-full flex items-center">
-        <div className="max-w-lg space-y-4">
+      <div className="relative z-20 max-w-7xl mx-auto px-4 min-[380px]:px-6 sm:px-14 lg:px-20 h-full flex items-center">
+        <div className="max-w-lg space-y-3.5 sm:space-y-4">
           {current.eyebrow && (
-            <p className="inline-block px-3.5 py-1 rounded-full bg-[#F7F5EF]/95 text-[#344030] text-[10.5px] font-bold tracking-[0.22em] uppercase shadow-2xs">
+            <p className="inline-block px-3 sm:px-3.5 py-1 rounded-full bg-[#F7F5EF]/95 text-[#344030] text-[10px] sm:text-[10.5px] font-bold tracking-[0.2em] sm:tracking-[0.22em] uppercase shadow-2xs">
               {current.eyebrow}
             </p>
           )}
-          <h1 className="text-3xl sm:text-5xl font-extrabold tracking-tight text-[#1E261B] leading-[1.08]">
+          <h1 className="text-[26px] min-[390px]:text-3xl sm:text-5xl font-extrabold tracking-tight text-[#1E261B] leading-[1.08]">
             {current.title}
           </h1>
           {current.subtitle && (
-            <p className="text-sm sm:text-base text-[#1E261B]/85 font-medium leading-relaxed max-w-md">
+            <p className="text-xs min-[390px]:text-sm sm:text-base text-[#1E261B]/85 font-medium leading-relaxed max-w-md">
               {current.subtitle}
             </p>
           )}
-          <div className="pt-2 flex items-center gap-3">
+          <div className="pt-1.5 sm:pt-2 flex flex-wrap items-center gap-2.5 sm:gap-3">
             {current.cta_text && (
               <button
                 type="button"

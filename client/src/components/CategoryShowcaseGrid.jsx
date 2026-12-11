@@ -90,7 +90,7 @@ function CategoryRotatingCard({ categoryKey, cardIndex, items, onSelect }) {
       onClick={() => onSelect(categoryKey)}
       onMouseEnter={() => setPaused(true)}
       onMouseLeave={() => setPaused(false)}
-      className="group text-left rounded-3xl bg-white border border-[#D5DEC9] overflow-hidden flex flex-col hover:border-[#9CAF88] hover:shadow-lg transition-all duration-300 cursor-pointer shrink-0 w-[64vw] sm:w-[250px] lg:w-auto snap-start"
+      className="group text-left rounded-3xl bg-white border border-[#D5DEC9] overflow-hidden flex flex-col hover:border-[#9CAF88] hover:shadow-lg transition-all duration-300 cursor-pointer shrink-0 w-[68vw] min-[390px]:w-[62vw] sm:w-[255px] md:w-auto snap-start"
     >
       {/* Top: Category Name */}
       <div className="px-4 sm:px-5 pt-4 pb-3 border-b border-[#E9EEE3] flex items-center justify-between gap-2 bg-[#E7EDE0]/55">
@@ -182,7 +182,7 @@ export function CategoryShowcaseGrid({ products, onSelectCategory }) {
   }, [products]);
 
   return (
-    <div className="flex overflow-x-auto snap-x snap-mandatory gap-3.5 pb-2 no-scrollbar lg:grid lg:grid-cols-4 lg:gap-6 lg:overflow-visible lg:pb-0">
+    <div className="flex overflow-x-auto snap-x snap-mandatory gap-3.5 pb-2 no-scrollbar md:grid md:grid-cols-2 lg:grid-cols-4 md:gap-5 lg:gap-6 md:overflow-visible md:pb-0">
       {CATEGORY_ORDER.map((catKey, idx) => (
         <CategoryRotatingCard
           key={catKey}

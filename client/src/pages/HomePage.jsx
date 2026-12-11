@@ -302,7 +302,7 @@ export function HomePage() {
                 {curatedHighlights.map((product) => (
                   <div
                     key={product.id}
-                    className="shrink-0 snap-start w-[220px] sm:w-[258px] lg:w-[272px] animate-uf-fade-soft"
+                    className="shrink-0 snap-start w-[68vw] max-w-[235px] sm:w-[258px] sm:max-w-none lg:w-[272px] animate-uf-fade-soft"
                   >
                     <ProductCard product={product} />
                   </div>
@@ -453,7 +453,7 @@ export function HomePage() {
                 {filteredProducts.map((product) => (
                   <div
                     key={product.id}
-                    className="shrink-0 snap-start w-[215px] sm:w-[258px] lg:w-[272px]"
+                    className="shrink-0 snap-start w-[68vw] max-w-[235px] sm:w-[258px] sm:max-w-none lg:w-[272px]"
                   >
                     <ProductCard product={product} />
                   </div>
@@ -525,16 +525,16 @@ export function HomePage() {
 
       {/* Floating Compare Tray when products picked */}
       {compareIds.length > 0 && (
-        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 rounded-full bg-[#1E261B] text-white px-5 py-2.5 shadow-2xl border border-[#E8412C]/50 flex items-center gap-4">
-          <span className="text-xs font-bold flex items-center gap-1.5">
-            <GitCompare className="w-4 h-4 text-[#E7EDE0]" />
-            {compareIds.length} scent{compareIds.length > 1 ? 's' : ''} ready to compare
+        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 w-max max-w-[calc(100vw-24px)] rounded-full bg-[#1E261B] text-white px-3.5 sm:px-5 py-2 sm:py-2.5 shadow-2xl border border-[#E8412C]/50 flex items-center gap-2.5 sm:gap-4">
+          <span className="text-[11px] sm:text-xs font-bold flex items-center gap-1.5 truncate">
+            <GitCompare className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#E7EDE0] shrink-0" />
+            <span className="truncate">{compareIds.length} scent{compareIds.length > 1 ? 's' : ''} selected</span>
           </span>
           <Link
             to="/compare"
-            className="px-4 py-1.5 rounded-full bg-[#E8412C] hover:bg-[#C93320] text-white text-xs font-bold transition-colors"
+            className="shrink-0 whitespace-nowrap px-3 sm:px-4 py-1.5 rounded-full bg-[#E8412C] hover:bg-[#C93320] text-white text-[11px] sm:text-xs font-bold transition-colors"
           >
-            Compare Now →
+            Compare →
           </Link>
           <button
             type="button"

@@ -75,18 +75,28 @@ function generateReadablePassword(phone = '') {
   return `UF-${last4}-${suffix}`;
 }
 
-function createAdminToken() {
+function createAdminToken(actor: { adminCode: string; adminName: string; adminRole: string } = {
+  adminCode: 'OWNER',
+  adminName: 'Store Owner',
+  adminRole: 'owner'
+}) {
   const payload = Buffer.from(
-    JSON.stringify({ role: 'admin', exp: Date.now() + 7 * 24 * 60 * 60 * 1000 })
+    JSON.stringify({
+      role: 'admin',
+      adminCode: actor.adminCode,
+      adminName: actor.adminName,
+      adminRole: actor.adminRole,
+      exp: Date.now() + 7 * 24 * 60 * 60 * 1000
+    })
   ).toString('base64url');
   const sig = crypto.createHmac('sha256', ADMIN_TOKEN_SECRET).update(payload).digest('base64url');
   return `${payload}.${sig}`;
 }
 
-function verifyAdminToken(token: string) {
-  if (!token || !String(token).includes('.')) return false;
+function verifyAdminTokenData(token: string) {
+  if (!token || !String(token).includes('.')) return null;
   const parts = String(token).split('.');
-  if (parts.length !== 2) return false;
+  if (parts.length !== 2) return null;
   const [payload, sig] = parts;
   const expectedSig = crypto
     .createHmac('sha256', ADMIN_TOKEN_SECRET)
@@ -95,12 +105,31 @@ function verifyAdminToken(token: string) {
   try {
     const a = Buffer.from(sig);
     const b = Buffer.from(expectedSig);
-    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return false;
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
     const data = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
-    return data?.role === 'admin' && Number(data?.exp || 0) > Date.now();
+    if (data?.role !== 'admin' || Number(data?.exp || 0) <= Date.now()) return null;
+    return {
+      adminCode: String(data.adminCode || 'OWNER'),
+      adminName: String(data.adminName || 'Store Owner'),
+      adminRole: String(data.adminRole || 'owner')
+    };
   } catch {
-    return false;
+    return null;
   }
+}
+
+function verifyAdminToken(token: string) {
+  return Boolean(verifyAdminTokenData(token));
+}
+
+function getAdminActor(req: Request) {
+  return (
+    verifyAdminTokenData(extractBearer(req)) || {
+      adminCode: 'OWNER',
+      adminName: 'Store Owner',
+      adminRole: 'owner'
+    }
+  );
 }
 
 function extractBearer(req: Request) {
@@ -114,6 +143,46 @@ function requireAdmin(req: Request) {
     return json({ error: 'Unauthorized admin session' }, 401);
   }
   return null;
+}
+
+async function ensureOwnerAdminExists() {
+  const { data: existing } = await supabase
+    .from('admin_users')
+    .select('id')
+    .eq('admin_code', 'OWNER')
+    .maybeSingle();
+  if (!existing) {
+    await supabase.from('admin_users').insert({
+      admin_code: 'OWNER',
+      display_name: 'Store Owner',
+      role: 'owner',
+      pin_hash: hashPassword(ADMIN_PIN),
+      is_active: true,
+      created_by: 'SYSTEM'
+    });
+  }
+}
+
+async function logAdminAudit(
+  actor: { adminCode: string; adminName: string; adminRole: string },
+  action: string,
+  entityType = '',
+  entityRef = '',
+  summary = ''
+) {
+  try {
+    await supabase.from('admin_audit_logs').insert({
+      admin_code: String(actor.adminCode || 'OWNER'),
+      admin_name: String(actor.adminName || 'Store Owner'),
+      admin_role: String(actor.adminRole || 'owner'),
+      action: String(action || ''),
+      entity_type: String(entityType || ''),
+      entity_ref: String(entityRef || ''),
+      summary: String(summary || '')
+    });
+  } catch (err) {
+    console.error('logAdminAudit error:', err);
+  }
 }
 
 async function getSettingsMap(): Promise<Record<string, string>> {
@@ -271,6 +340,8 @@ async function logStockMovement(entry: {
   new_stock: number;
   channel?: string;
   note?: string;
+  admin_code?: string;
+  admin_name?: string;
 }) {
   const { error } = await supabase.from('stock_logs').insert({
     product_id: entry.product_id ?? null,
@@ -282,7 +353,9 @@ async function logStockMovement(entry: {
     delta: Math.trunc(Number(entry.delta || 0)),
     new_stock: Math.max(0, Math.trunc(Number(entry.new_stock || 0))),
     channel: String(entry.channel || ''),
-    note: String(entry.note || '')
+    note: String(entry.note || ''),
+    admin_code: String(entry.admin_code || ''),
+    admin_name: String(entry.admin_name || '')
   });
   if (error) console.error('logStockMovement error:', error);
 }
@@ -1698,16 +1771,218 @@ Deno.serve(async (req: Request) => {
 
     // ---------- ADMIN API ----------
     if (method === 'POST' && route === '/admin/login') {
-      const { pin } = await readJsonBody(req);
-      if (pin !== ADMIN_PIN) {
-        return json({ error: 'Invalid admin password.' }, 401);
+      const { pin, adminId } = await readJsonBody(req);
+      const cleanPin = String(pin || '');
+      const requestedCode = String(adminId || '')
+        .trim()
+        .toUpperCase()
+        .replace(/[^A-Z0-9_-]/g, '');
+
+      await ensureOwnerAdminExists();
+      const targetCode = requestedCode || 'OWNER';
+
+      const { data: userRow } = await supabase
+        .from('admin_users')
+        .select('*')
+        .eq('admin_code', targetCode)
+        .maybeSingle();
+
+      if (userRow) {
+        if (!userRow.is_active) {
+          return json({ error: 'This Admin ID is deactivated. Contact the Owner.' }, 403);
+        }
+        const okPin =
+          verifyPassword(cleanPin, userRow.pin_hash) ||
+          (userRow.admin_code === 'OWNER' && cleanPin === ADMIN_PIN);
+        if (!okPin) {
+          return json({ error: 'Invalid Admin ID or Password / PIN.' }, 401);
+        }
+        const actor = {
+          adminCode: userRow.admin_code,
+          adminName: userRow.display_name,
+          adminRole: userRow.role || 'staff'
+        };
+        await supabase
+          .from('admin_users')
+          .update({ last_login_at: new Date().toISOString() })
+          .eq('id', userRow.id);
+        await logAdminAudit(actor, 'LOGIN', 'admin_user', actor.adminCode, `Signed in as ${actor.adminCode}`);
+        return json({ token: createAdminToken(actor), admin: actor });
       }
-      return json({ token: createAdminToken() });
+
+      if (!requestedCode && cleanPin === ADMIN_PIN) {
+        const actor = { adminCode: 'OWNER', adminName: 'Store Owner', adminRole: 'owner' };
+        await logAdminAudit(actor, 'LOGIN', 'admin_user', 'OWNER', 'Signed in with Owner PIN');
+        return json({ token: createAdminToken(actor), admin: actor });
+      }
+      return json({ error: 'Invalid Admin ID or Password / PIN.' }, 401);
     }
 
     if (route.startsWith('/admin/')) {
       const authFail = requireAdmin(req);
       if (authFail) return authFail;
+      const actor = getAdminActor(req);
+
+      if (method === 'GET' && route === '/admin/me') {
+        return json({ admin: actor });
+      }
+
+      if (method === 'GET' && route === '/admin/users') {
+        await ensureOwnerAdminExists();
+        const [{ data: users, error: uErr }, { data: audits, error: aErr }] = await Promise.all([
+          supabase
+            .from('admin_users')
+            .select('id, admin_code, display_name, role, is_active, created_by, last_login_at, created_at')
+            .order('id', { ascending: true }),
+          supabase
+            .from('admin_audit_logs')
+            .select('*')
+            .order('id', { ascending: false })
+            .limit(300)
+        ]);
+        if (uErr) throw uErr;
+        if (aErr) throw aErr;
+        return json({ users: users || [], auditLogs: audits || [], currentAdmin: actor });
+      }
+
+      if (method === 'POST' && route === '/admin/users') {
+        if (actor.adminRole !== 'owner') {
+          return json({ error: 'Only the Owner can create new Admin IDs.' }, 403);
+        }
+        const body = await readJsonBody(req);
+        const adminCode = String(body.adminCode || body.admin_code || '')
+          .trim()
+          .toUpperCase()
+          .replace(/[^A-Z0-9_-]/g, '');
+        const displayName = String(body.displayName || body.display_name || '').trim();
+        const role = ['owner', 'manager', 'staff'].includes(String(body.role || ''))
+          ? String(body.role)
+          : 'staff';
+        const pin = String(body.pin || '').trim();
+
+        if (!adminCode || adminCode.length < 2 || !displayName || pin.length < 4) {
+          return json(
+            { error: 'Admin ID (2+ chars), Name, and PIN (4+ chars) are required.' },
+            400
+          );
+        }
+
+        const { data: dup } = await supabase
+          .from('admin_users')
+          .select('id')
+          .eq('admin_code', adminCode)
+          .maybeSingle();
+        if (dup) {
+          return json({ error: `Admin ID "${adminCode}" already exists.` }, 409);
+        }
+
+        const { data: created, error } = await supabase
+          .from('admin_users')
+          .insert({
+            admin_code: adminCode,
+            display_name: displayName,
+            role,
+            pin_hash: hashPassword(pin),
+            is_active: true,
+            created_by: actor.adminCode
+          })
+          .select('id, admin_code, display_name, role, is_active, created_by, last_login_at, created_at')
+          .single();
+        if (error) throw error;
+
+        await logAdminAudit(
+          actor,
+          'ADMIN_USER_CREATE',
+          'admin_user',
+          adminCode,
+          `Created ${role} Admin ID ${adminCode} (${displayName})`
+        );
+        return json({ user: created }, 201);
+      }
+
+      if (method === 'PATCH' && route.startsWith('/admin/users/')) {
+        if (actor.adminRole !== 'owner') {
+          return json({ error: 'Only the Owner can update Admin IDs.' }, 403);
+        }
+        const id = Number(route.slice('/admin/users/'.length));
+        const { data: existing } = await supabase
+          .from('admin_users')
+          .select('*')
+          .eq('id', id)
+          .maybeSingle();
+        if (!existing) return json({ error: 'Admin ID not found.' }, 404);
+
+        const body = await readJsonBody(req);
+        const patch: Record<string, any> = {};
+        if (body.displayName !== undefined || body.display_name !== undefined) {
+          patch.display_name = String(body.displayName ?? body.display_name).trim() || existing.display_name;
+        }
+        if (body.role !== undefined && ['owner', 'manager', 'staff'].includes(String(body.role))) {
+          patch.role = existing.admin_code === 'OWNER' ? 'owner' : String(body.role);
+        }
+        if (body.isActive !== undefined || body.is_active !== undefined) {
+          const nextActive = Boolean(body.isActive ?? body.is_active);
+          if (existing.admin_code === 'OWNER' && !nextActive) {
+            return json({ error: 'Primary OWNER ID cannot be deactivated.' }, 400);
+          }
+          patch.is_active = nextActive;
+        }
+        if (body.pin && String(body.pin).trim().length >= 4) {
+          patch.pin_hash = hashPassword(String(body.pin).trim());
+        }
+
+        const { data: updated, error } = await supabase
+          .from('admin_users')
+          .update(patch)
+          .eq('id', id)
+          .select('id, admin_code, display_name, role, is_active, created_by, last_login_at, created_at')
+          .single();
+        if (error) throw error;
+
+        await logAdminAudit(
+          actor,
+          'ADMIN_USER_UPDATE',
+          'admin_user',
+          existing.admin_code,
+          `Updated Admin ID ${existing.admin_code} (${updated.is_active ? 'active' : 'paused'})`
+        );
+        return json({ user: updated });
+      }
+
+      if (method === 'DELETE' && route.startsWith('/admin/users/')) {
+        if (actor.adminRole !== 'owner') {
+          return json({ error: 'Only the Owner can delete Admin IDs.' }, 403);
+        }
+        const id = Number(route.slice('/admin/users/'.length));
+        const { data: existing } = await supabase
+          .from('admin_users')
+          .select('*')
+          .eq('id', id)
+          .maybeSingle();
+        if (!existing) return json({ error: 'Admin ID not found.' }, 404);
+        if (existing.admin_code === 'OWNER') {
+          return json({ error: 'Primary OWNER account cannot be deleted.' }, 400);
+        }
+        const { error } = await supabase.from('admin_users').delete().eq('id', id);
+        if (error) throw error;
+        await logAdminAudit(
+          actor,
+          'ADMIN_USER_DELETE',
+          'admin_user',
+          existing.admin_code,
+          `Deleted Admin ID ${existing.admin_code} (${existing.display_name})`
+        );
+        return json({ ok: true });
+      }
+
+      if (method === 'GET' && route === '/admin/audit-logs') {
+        const filterCode = (url.searchParams.get('adminCode') || '').trim().toUpperCase();
+        let q = supabase.from('admin_audit_logs').select('*').order('id', { ascending: false }).limit(300);
+        if (filterCode) q = q.eq('admin_code', filterCode);
+        const { data, error } = await q;
+        if (error) throw error;
+        return json({ auditLogs: data || [] });
+      }
 
       if (method === 'POST' && route === '/admin/upload') {
         const formData = await req.formData();
@@ -1861,6 +2136,7 @@ Deno.serve(async (req: Request) => {
           }
         }
 
+        await logAdminAudit(actor, 'PRODUCT_CREATE', 'product', finalSlug, `Added fragrance "${name}"`);
         return json({ product: (await hydrateProducts([inserted]))[0] }, 201);
       }
 
@@ -1992,6 +2268,7 @@ Deno.serve(async (req: Request) => {
           }
         }
 
+        await logAdminAudit(actor, 'PRODUCT_UPDATE', 'product', existing.slug || String(id), `Updated fragrance "${name}"`);
         return json({ product: (await hydrateProducts([updated]))[0] });
       }
 
@@ -2032,9 +2309,21 @@ Deno.serve(async (req: Request) => {
         }
         const { error } = await supabase
           .from('orders')
-          .update({ order_status: String(order_status), updated_at: new Date().toISOString() })
+          .update({
+            order_status: String(order_status),
+            updated_by_id: actor.adminCode,
+            updated_by_name: actor.adminName,
+            updated_at: new Date().toISOString()
+          })
           .in('id', ids.map(Number));
         if (error) throw error;
+        await logAdminAudit(
+          actor,
+          'ORDER_BULK_STATUS',
+          'order',
+          `${ids.length} orders`,
+          `Bulk set ${ids.length} order(s) to ${order_status}`
+        );
         return json({ ok: true, updated_count: ids.length, order_status });
       }
 
@@ -2057,12 +2346,21 @@ Deno.serve(async (req: Request) => {
             tracking_url: body.tracking_url ?? existing.tracking_url,
             courier_name: body.courier_name ?? existing.courier_name,
             whatsapp_sent_at: body.whatsapp_sent_at ?? existing.whatsapp_sent_at,
+            updated_by_id: actor.adminCode,
+            updated_by_name: actor.adminName,
             updated_at: new Date().toISOString()
           })
           .eq('id', id)
           .select()
           .single();
         if (error) throw error;
+        await logAdminAudit(
+          actor,
+          'ORDER_UPDATE',
+          'order',
+          updated.order_number || String(id),
+          `Order ${updated.order_number}: status=${updated.order_status}, payment=${updated.payment_status}`
+        );
         return json({
           order: { ...updated, items: JSON.parse(updated.items_json || '[]') }
         });
@@ -2609,6 +2907,13 @@ Deno.serve(async (req: Request) => {
             .from('settings')
             .upsert(rowsToUpsert, { onConflict: 'key' });
           if (error) throw error;
+          await logAdminAudit(
+            actor,
+            'SETTINGS_UPDATE',
+            'settings',
+            'store_settings',
+            `Updated ${rowsToUpsert.length} storefront setting(s)`
+          );
         }
         return json({ ok: true });
       }
@@ -2742,6 +3047,8 @@ Deno.serve(async (req: Request) => {
             deductStock: Boolean(r.deduct_stock),
             invoiced: Boolean(r.invoiced),
             websiteOrderId: r.website_order_id || null,
+            createdById: r.created_by_id || '',
+            createdByName: r.created_by_name || '',
             date: r.created_at
           };
         });
@@ -2751,6 +3058,8 @@ Deno.serve(async (req: Request) => {
           websiteOrderId: o.id,
           orderNumber: o.order_number,
           invoiceNumber: o.invoice_number || '',
+          updatedById: o.updated_by_id || '',
+          updatedByName: o.updated_by_name || '',
           date: o.created_at,
           channel: 'Website (Live)',
           orderRef: o.order_number,
@@ -2849,9 +3158,18 @@ Deno.serve(async (req: Request) => {
             delta,
             new_stock: nextStock,
             channel: 'ERP Edit',
-            note: String(body.note || 'SKU stock edited')
+            note: String(body.note || 'SKU stock edited'),
+            admin_code: actor.adminCode,
+            admin_name: actor.adminName
           });
         }
+        await logAdminAudit(
+          actor,
+          'SKU_EDIT',
+          'variant',
+          updated.sku || `UF-VAR-${variantId}`,
+          `Edited ${existing.products?.name || 'SKU'} (${existing.label || ''}) -> stock=${nextStock}, price=₹${updated.price}`
+        );
         return json({ variant: updated });
       }
 
@@ -2889,8 +3207,17 @@ Deno.serve(async (req: Request) => {
           delta,
           new_stock: newStock,
           channel: 'Inventory',
-          note
+          note,
+          admin_code: actor.adminCode,
+          admin_name: actor.adminName
         });
+        await logAdminAudit(
+          actor,
+          'STOCK_RESTOCK',
+          'variant',
+          existing.sku || `UF-VAR-${variantId}`,
+          `${type} ${delta > 0 ? '+' + delta : delta} for ${existing.products?.name || 'SKU'} (${existing.label || ''}) -> ${newStock}`
+        );
         return json({ ok: true, variantId, delta, newStock });
       }
 
@@ -2955,8 +3282,17 @@ Deno.serve(async (req: Request) => {
           delta: -qty,
           new_stock: newStock,
           channel,
-          note
+          note,
+          admin_code: actor.adminCode,
+          admin_name: actor.adminName
         });
+        await logAdminAudit(
+          actor,
+          'PACK_SCAN',
+          'variant',
+          skuVal,
+          `Packed -${qty} ${prodName} (${matched.label || ''}) on ${channel}${orderRef ? ' #' + orderRef : ''}`
+        );
 
         let dispatchId = existingDispatchId;
         const unitPrice = Number(matched.price || 0);
@@ -3012,7 +3348,9 @@ Deno.serve(async (req: Request) => {
               subtotal: qty * unitPrice,
               grand_total: qty * unitPrice,
               deduct_stock: true,
-              invoiced: false
+              invoiced: false,
+              created_by_id: actor.adminCode,
+              created_by_name: actor.adminName
             })
             .select()
             .single();
@@ -3063,8 +3401,17 @@ Deno.serve(async (req: Request) => {
           delta: qty,
           new_stock: newStock,
           channel: 'Pack & Scan',
-          note: 'Undo last pack scan'
+          note: 'Undo last pack scan',
+          admin_code: actor.adminCode,
+          admin_name: actor.adminName
         });
+        await logAdminAudit(
+          actor,
+          'PACK_UNDO',
+          'variant',
+          existing.sku || `UF-VAR-${variantId}`,
+          `Undid pack scan (+${qty}) for ${existing.products?.name || 'SKU'}`
+        );
 
         if (dispatchId) {
           const { data: dispRow } = await supabase
@@ -3164,7 +3511,9 @@ Deno.serve(async (req: Request) => {
                 delta: -qty,
                 new_stock: nextStock,
                 channel,
-                note: `${channel} • ${invoiceNumber}`
+                note: `${channel} • ${invoiceNumber}`,
+                admin_code: actor.adminCode,
+                admin_name: actor.adminName
               });
             }
           }
@@ -3199,7 +3548,9 @@ Deno.serve(async (req: Request) => {
             grand_total: gst.grandTotal,
             deduct_stock: deductStock,
             invoiced: true,
-            website_order_id: body.websiteOrderId ? Number(body.websiteOrderId) : null
+            website_order_id: body.websiteOrderId ? Number(body.websiteOrderId) : null,
+            created_by_id: actor.adminCode,
+            created_by_name: actor.adminName
           })
           .select()
           .single();
@@ -3218,6 +3569,14 @@ Deno.serve(async (req: Request) => {
             .update({ invoiced: true })
             .in('id', body.linkedDispatchIds.map(Number));
         }
+
+        await logAdminAudit(
+          actor,
+          'INVOICE_CREATE',
+          'invoice',
+          created.invoice_number,
+          `Created invoice ${created.invoice_number} (${created.channel}) • ₹${created.grand_total} for ${created.customer_name}`
+        );
 
         return json(
           {
@@ -3244,6 +3603,8 @@ Deno.serve(async (req: Request) => {
               sgstAmount: Number(created.sgst_amount || gst.sgstAmount),
               shipping: Number(created.shipping),
               grandTotal: Number(created.grand_total),
+              createdById: created.created_by_id || actor.adminCode,
+              createdByName: created.created_by_name || actor.adminName,
               date: created.created_at
             }
           },
@@ -3253,12 +3614,24 @@ Deno.serve(async (req: Request) => {
 
       if (method === 'DELETE' && route.startsWith('/admin/erp/invoices/')) {
         const id = Number(route.slice('/admin/erp/invoices/'.length));
+        const { data: invRow } = await supabase
+          .from('erp_invoices')
+          .select('invoice_number')
+          .eq('id', id)
+          .maybeSingle();
         const { error, count } = await supabase
           .from('erp_invoices')
           .delete({ count: 'exact' })
           .eq('id', id);
         if (error) throw error;
         if (!count) return json({ error: 'Invoice not found.' }, 404);
+        await logAdminAudit(
+          actor,
+          'INVOICE_DELETE',
+          'invoice',
+          invRow?.invoice_number || String(id),
+          `Deleted invoice ${invRow?.invoice_number || id}`
+        );
         return json({ ok: true });
       }
 
@@ -3279,6 +3652,13 @@ Deno.serve(async (req: Request) => {
         if (rows.length > 0) {
           const { error } = await supabase.from('settings').upsert(rows, { onConflict: 'key' });
           if (error) throw error;
+          await logAdminAudit(
+            actor,
+            'ERP_SETTINGS_UPDATE',
+            'settings',
+            'erp_profile',
+            `Updated ERP business & GST profile (${body.bizName || ''})`
+          );
         }
         return json({ ok: true });
       }
@@ -3314,6 +3694,13 @@ Deno.serve(async (req: Request) => {
           await upsertSetting('meta_ads_access_token', String(body.access_token).trim());
           await upsertSetting('meta_ads_last_error', '');
         }
+        await logAdminAudit(
+          actor,
+          'META_ADS_CONFIG',
+          'meta_ads',
+          String(body.ad_account_id || 'config'),
+          body.clear_token ? 'Disconnected Meta Ads token' : 'Saved Meta Ads account & Pixel configuration'
+        );
         return json({ ok: true });
       }
 
@@ -3403,7 +3790,7 @@ Deno.serve(async (req: Request) => {
                 `https://graph.facebook.com/v21.0/${encAct}/insights?date_preset=${preset}&fields=${insightFields}&access_token=${encTok}`
               ),
               fetchMetaGraphJson(
-                `https://graph.facebook.com/v21.0/${encAct}/insights?date_preset=${preset}&time_increment=1&fields=spend,impressions,clicks&limit=60&access_token=${encTok}`
+                `https://graph.facebook.com/v21.0/${encAct}/insights?date_preset=${preset}&time_increment=1&fields=spend,impressions,clicks,actions&limit=60&access_token=${encTok}`
               ),
               fetchMetaGraphJson(
                 `https://graph.facebook.com/v21.0/${encAct}/insights?date_preset=${preset}&level=campaign&fields=campaign_id,campaign_name,${insightFields}&limit=30&access_token=${encTok}`
@@ -3420,7 +3807,14 @@ Deno.serve(async (req: Request) => {
             label: String(d.date_start || '').slice(5),
             spend: round2(Number(d.spend || 0)),
             impressions: Math.round(Number(d.impressions || 0)),
-            clicks: Math.round(Number(d.clicks || 0))
+            clicks: Math.round(Number(d.clicks || 0)),
+            purchases: Math.round(
+              extractMetaActionMetric(d.actions, [
+                'purchase',
+                'omni_purchase',
+                'offsite_conversion.fb_pixel_purchase'
+              ])
+            )
           }));
 
           const campMetaById = new Map<string, any>();

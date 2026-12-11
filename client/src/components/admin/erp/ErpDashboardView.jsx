@@ -208,7 +208,7 @@ export function ErpDashboardView({
               gap: 12
             }}
           >
-            <div style={{ padding: '12px 14px', borderRadius: 14, background: 'var(--bg-body)', border: '1px solid var(--border)' }}>
+            <div style={{ padding: '12px 14px', borderRadius: 14, background: 'var(--bg-elevated)', border: '1px solid var(--border)' }}>
               <div className="erp-hint" style={{ fontWeight: 600 }}>Today&apos;s Ad Spend</div>
               <div style={{ fontSize: 22, fontWeight: 800, color: 'var(--accent)', marginTop: 4 }}>
                 {formatErpMoney(metaAdsData.today?.spend || 0, currency)}
@@ -219,7 +219,7 @@ export function ErpDashboardView({
               </div>
             </div>
 
-            <div style={{ padding: '12px 14px', borderRadius: 14, background: 'var(--bg-body)', border: '1px solid var(--border)' }}>
+            <div style={{ padding: '12px 14px', borderRadius: 14, background: 'var(--bg-elevated)', border: '1px solid var(--border)' }}>
               <div className="erp-hint" style={{ fontWeight: 600 }}>7-Day Ad Spend</div>
               <div style={{ fontSize: 22, fontWeight: 800, marginTop: 4 }}>
                 {formatErpMoney(metaAdsData.range?.spend || 0, currency)}
@@ -229,7 +229,7 @@ export function ErpDashboardView({
               </div>
             </div>
 
-            <div style={{ padding: '12px 14px', borderRadius: 14, background: 'var(--bg-body)', border: '1px solid var(--border)' }}>
+            <div style={{ padding: '12px 14px', borderRadius: 14, background: 'var(--bg-elevated)', border: '1px solid var(--border)' }}>
               <div className="erp-hint" style={{ fontWeight: 600 }}>7-Day Views (Impr.)</div>
               <div style={{ fontSize: 22, fontWeight: 800, marginTop: 4 }}>
                 {(metaAdsData.range?.impressions || 0).toLocaleString('en-IN')}
@@ -239,7 +239,7 @@ export function ErpDashboardView({
               </div>
             </div>
 
-            <div style={{ padding: '12px 14px', borderRadius: 14, background: 'var(--bg-body)', border: '1px solid var(--border)' }}>
+            <div style={{ padding: '12px 14px', borderRadius: 14, background: 'var(--bg-elevated)', border: '1px solid var(--border)' }}>
               <div className="erp-hint" style={{ fontWeight: 600 }}>7-Day Ad Clicks</div>
               <div style={{ fontSize: 22, fontWeight: 800, marginTop: 4 }}>
                 {(metaAdsData.range?.clicks || 0).toLocaleString('en-IN')}

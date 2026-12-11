@@ -321,6 +321,31 @@
   flex-direction: column;
 }
 
+@media (min-width: 769px) {
+  .erp-page-bg {
+    height: 100vh;
+    overflow: hidden;
+    padding: 14px;
+  }
+  .erp-shell {
+    height: calc(100vh - 28px);
+    min-height: 0;
+    overflow: hidden;
+  }
+  .erp-sidebar {
+    position: relative;
+    top: 0;
+    height: calc(100% - 28px);
+    margin: 14px 0 14px 14px;
+    overflow: hidden;
+  }
+  .erp-main-wrap {
+    height: 100%;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+}
+
 .erp-topbar {
   display: flex;
   align-items: center;
@@ -831,6 +856,92 @@
   gap: 16px;
 }
 
+.erp-meta-kpis {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.erp-meta-charts-row {
+  display: grid;
+  grid-template-columns: 1.45fr 1fr;
+  gap: 16px;
+}
+
+.erp-live-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(22, 163, 74, 0.35);
+  background: rgba(22, 163, 74, 0.12);
+  color: var(--success);
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.erp-live-pill.paused {
+  border-color: var(--border);
+  background: var(--bg-elevated);
+  color: var(--text-muted);
+}
+
+.erp-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: erpPulseDot 1.4s ease-in-out infinite;
+}
+
+.erp-live-pill.paused .erp-live-dot {
+  animation: none;
+  opacity: 0.5;
+}
+
+@keyframes erpPulseDot {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.4; transform: scale(0.8); }
+}
+
+.erp-funnel-list {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.erp-funnel-row {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 10px 12px;
+}
+
+.erp-funnel-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 12.5px;
+  margin-bottom: 6px;
+}
+
+.erp-funnel-track {
+  height: 9px;
+  border-radius: 999px;
+  background: rgba(156, 175, 136, 0.22);
+  overflow: hidden;
+}
+
+.erp-funnel-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
 .erp-alert-list {
   display: flex;
   flex-direction: column;
@@ -1282,6 +1393,8 @@
 
 @media (max-width: 1024px) {
   .erp-kpi-grid { grid-template-columns: repeat(2, 1fr); }
+  .erp-meta-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .erp-meta-charts-row,
   .erp-dashboard-grid,
   .erp-scanner-layout,
   .erp-settings-grid,
@@ -1294,24 +1407,52 @@
 }
 
 @media (max-width: 768px) {
-  .erp-page-bg { padding: 0; }
+  .erp-page-bg { padding: 0; min-height: 100vh; }
   .erp-shell { margin: 0; border-radius: 0; min-height: 100vh; border: none; }
   .erp-sidebar {
     position: fixed;
-    left: -280px;
+    left: -290px;
     top: 0;
     margin: 0;
-    height: 100vh;
+    height: 100dvh;
+    width: 272px;
     border-radius: 0;
-    transition: left 0.2s ease;
+    transition: left 0.22s ease;
+    z-index: 60;
   }
   .erp-sidebar.open { left: 0; }
+  .erp-sidebar-backdrop { z-index: 55; }
   .erp-mobile-menu-btn,
-  .erp-mobile-close { display: grid; }
-  .erp-topbar { padding: 12px 16px; flex-wrap: wrap; }
-  .erp-content-area { padding: 14px; }
-  .erp-quick-scan-bar { width: 100%; }
-  .erp-legacy-card { padding: 14px; border-radius: 18px; }
+  .erp-mobile-close { display: grid; flex-shrink: 0; }
+  .erp-topbar { padding: 12px 14px; flex-direction: column; align-items: stretch; gap: 10px; }
+  .erp-topbar-left { width: 100%; justify-content: flex-start; }
+  .erp-page-title { font-size: 18px; }
+  .erp-page-subtitle { font-size: 11px; }
+  .erp-topbar-actions {
+    width: 100%;
+    display: flex;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding-bottom: 2px;
+    -webkit-overflow-scrolling: touch;
+  }
+  .erp-topbar-actions > * { flex-shrink: 0; }
+  .erp-quick-scan-bar { width: 190px; flex-shrink: 0; }
+  .erp-content-area { padding: 12px; }
+  .erp-card { padding: 14px; border-radius: 16px; }
+  .erp-kpi-card { padding: 14px; }
+  .erp-kpi-value { font-size: 21px; }
+  .erp-legacy-card { padding: 12px; border-radius: 16px; }
+  .erp-inv-actions { flex-wrap: wrap; justify-content: stretch; }
+  .erp-inv-actions > button { flex: 1; min-width: 120px; }
+}
+
+@media (max-width: 440px) {
+  .erp-meta-kpis,
+  .erp-kpi-grid,
+  .erp-stock-summary-strip {
+    grid-template-columns: 1fr;
+  }
 }
 
 /* Print Only (Tax Invoice PDF & Barcode Label Sheets) */
@@ -1321,6 +1462,12 @@
   .no-print,
   .erp-no-print { display: none !important; }
   .erp-print-only { display: block !important; }
+  .erp-page-bg,
+  .erp-shell,
+  .erp-main-wrap {
+    height: auto !important;
+    overflow: visible !important;
+  }
   body { background: #ffffff !important; color: #111111 !important; }
 
   .erp-print-invoice {
