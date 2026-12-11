@@ -6,6 +6,7 @@ export function ErpDashboardView({
   skus = [],
   invoices = [],
   websiteOrders = [],
+  metaAdsData = null,
   currency = '₹',
   onNavigate,
   onOpenRestock
@@ -175,6 +176,93 @@ export function ErpDashboardView({
             Open Pack &amp; Scan
           </button>
         </div>
+      </div>
+
+      {/* Meta Ads Marketing Pulse on Main Dashboard */}
+      <div className="erp-card" style={{ marginTop: 16 }}>
+        <div className="erp-card-header">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <h3>Meta Ads Marketing (Spend, Views &amp; Clicks)</h3>
+            {metaAdsData?.connected && !metaAdsData?.error ? (
+              <span className="erp-badge erp-badge-success">
+                ● Live · {metaAdsData?.account?.name || metaAdsData.ad_account_id}
+              </span>
+            ) : (
+              <span className="erp-badge erp-badge-warning">Setup Meta Ads</span>
+            )}
+          </div>
+          <button
+            type="button"
+            className="erp-btn erp-btn-secondary erp-btn-sm"
+            onClick={() => onNavigate('meta_ads')}
+          >
+            {metaAdsData?.connected ? 'Open Meta Ads Manager →' : 'Connect Meta Ads →'}
+          </button>
+        </div>
+
+        {metaAdsData?.connected ? (
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))',
+              gap: 12
+            }}
+          >
+            <div style={{ padding: '12px 14px', borderRadius: 14, background: 'var(--bg-body)', border: '1px solid var(--border)' }}>
+              <div className="erp-hint" style={{ fontWeight: 600 }}>Today&apos;s Ad Spend</div>
+              <div style={{ fontSize: 22, fontWeight: 800, color: 'var(--accent)', marginTop: 4 }}>
+                {formatErpMoney(metaAdsData.today?.spend || 0, currency)}
+              </div>
+              <div className="erp-hint">
+                {(metaAdsData.today?.impressions || 0).toLocaleString('en-IN')} views •{' '}
+                {(metaAdsData.today?.clicks || 0).toLocaleString('en-IN')} clicks
+              </div>
+            </div>
+
+            <div style={{ padding: '12px 14px', borderRadius: 14, background: 'var(--bg-body)', border: '1px solid var(--border)' }}>
+              <div className="erp-hint" style={{ fontWeight: 600 }}>7-Day Ad Spend</div>
+              <div style={{ fontSize: 22, fontWeight: 800, marginTop: 4 }}>
+                {formatErpMoney(metaAdsData.range?.spend || 0, currency)}
+              </div>
+              <div className="erp-hint">
+                CPC: {formatErpMoney(metaAdsData.range?.cpc || 0, currency)} • CTR: {metaAdsData.range?.ctr || 0}%
+              </div>
+            </div>
+
+            <div style={{ padding: '12px 14px', borderRadius: 14, background: 'var(--bg-body)', border: '1px solid var(--border)' }}>
+              <div className="erp-hint" style={{ fontWeight: 600 }}>7-Day Views (Impr.)</div>
+              <div style={{ fontSize: 22, fontWeight: 800, marginTop: 4 }}>
+                {(metaAdsData.range?.impressions || 0).toLocaleString('en-IN')}
+              </div>
+              <div className="erp-hint">
+                Reach: {(metaAdsData.range?.reach || 0).toLocaleString('en-IN')}
+              </div>
+            </div>
+
+            <div style={{ padding: '12px 14px', borderRadius: 14, background: 'var(--bg-body)', border: '1px solid var(--border)' }}>
+              <div className="erp-hint" style={{ fontWeight: 600 }}>7-Day Ad Clicks</div>
+              <div style={{ fontSize: 22, fontWeight: 800, marginTop: 4 }}>
+                {(metaAdsData.range?.clicks || 0).toLocaleString('en-IN')}
+              </div>
+              <div className="erp-hint">
+                Purchases: {metaAdsData.range?.purchases || 0} • ROAS: {metaAdsData.range?.roas || 0}x
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '8px 4px' }}>
+            <p className="erp-hint" style={{ fontSize: 13, maxWidth: 680 }}>
+              Apna <strong>Meta Ad Account ID</strong> aur <strong>Marketing API Access Token</strong> connect karke yahin Dashboard par <strong>Today&apos;s Spend, Total Spend, Views (Impressions), Clicks, CPC, CTR &amp; Campaign ROAS</strong> live dekhein.
+            </p>
+            <button
+              type="button"
+              className="erp-btn erp-btn-primary erp-btn-sm"
+              onClick={() => onNavigate('meta_ads')}
+            >
+              Setup Meta Ads Account →
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Secondary Row: Available Stock & Low Stock Lists */}

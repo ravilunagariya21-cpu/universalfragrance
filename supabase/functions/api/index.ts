@@ -395,6 +395,62 @@ async function fetchRazorpayPaymentMeta(paymentId: string, keyId: string, keySec
   }
 }
 
+function normalizeMetaAdAccountId(raw: unknown) {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('act_')) return trimmed;
+  const digits = trimmed.replace(/[^0-9]/g, '');
+  return digits ? `act_${digits}` : trimmed;
+}
+
+function extractMetaActionMetric(list: any[] | undefined, priorityTypes: string[]) {
+  if (!Array.isArray(list)) return 0;
+  for (const t of priorityTypes) {
+    const match = list.find((a) => a?.action_type === t);
+    if (match && match.value !== undefined) return Number(match.value || 0);
+  }
+  return 0;
+}
+
+function parseMetaInsightRow(row: any = {}) {
+  const spend = Number(row?.spend || 0);
+  const impressions = Number(row?.impressions || 0);
+  const reach = Number(row?.reach || 0);
+  const clicks = Number(row?.clicks || 0);
+  const ctr = Number(row?.ctr || (impressions > 0 ? (clicks / impressions) * 100 : 0));
+  const cpc = Number(row?.cpc || (clicks > 0 ? spend / clicks : 0));
+  const cpm = Number(row?.cpm || (impressions > 0 ? (spend / impressions) * 1000 : 0));
+  const purchaseTypes = ['purchase', 'omni_purchase', 'offsite_conversion.fb_pixel_purchase'];
+  const purchases = extractMetaActionMetric(row?.actions, purchaseTypes);
+  const purchaseValue = extractMetaActionMetric(row?.action_values, purchaseTypes);
+  const roas = spend > 0 ? Number((purchaseValue / spend).toFixed(2)) : 0;
+  const costPerPurchase = purchases > 0 ? Number((spend / purchases).toFixed(2)) : 0;
+  return {
+    spend: round2(spend),
+    impressions: Math.round(impressions),
+    reach: Math.round(reach),
+    clicks: Math.round(clicks),
+    ctr: Number(ctr.toFixed(2)),
+    cpc: round2(cpc),
+    cpm: round2(cpm),
+    purchases: Math.round(purchases),
+    purchaseValue: round2(purchaseValue),
+    roas,
+    costPerPurchase
+  };
+}
+
+async function fetchMetaGraphJson(url: string) {
+  const res = await fetch(url, { signal: AbortSignal.timeout(9000) });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || data?.error) {
+    throw new Error(
+      data?.error?.message || `Meta Graph API returned HTTP ${res.status}`
+    );
+  }
+  return data;
+}
+
 async function hydrateProducts(products: any[]) {
   if (!products.length) return [];
   const ids = products.map((p) => p.id);
@@ -819,7 +875,8 @@ Deno.serve(async (req: Request) => {
             (map.razorpay_key_secret || Deno.env.get('RAZORPAY_KEY_SECRET'))
         ),
         cod_enabled: map.cod_enabled !== 'false',
-        store_tagline: map.store_tagline || ''
+        store_tagline: map.store_tagline || '',
+        meta_pixel_id: map.meta_pixel_id || ''
       });
     }
 
@@ -2534,7 +2591,8 @@ Deno.serve(async (req: Request) => {
           'razorpay_key_id',
           'razorpay_demo_mode',
           'cod_enabled',
-          'store_tagline'
+          'store_tagline',
+          'meta_pixel_id'
         ];
         const rowsToUpsert = allowed
           .filter((key) => body[key] !== undefined)
@@ -3223,6 +3281,213 @@ Deno.serve(async (req: Request) => {
           if (error) throw error;
         }
         return json({ ok: true });
+      }
+
+      // ---------- META ADS (FACEBOOK & INSTAGRAM MARKETING API) ----------
+      if (method === 'GET' && route === '/admin/meta-ads/config') {
+        const map = await getSettingsMap();
+        const token = String(
+          map.meta_ads_access_token || Deno.env.get('META_ADS_ACCESS_TOKEN') || ''
+        ).trim();
+        return json({
+          ad_account_id: normalizeMetaAdAccountId(map.meta_ad_account_id || ''),
+          has_token: Boolean(token),
+          token_preview: token ? `${token.slice(0, 6)}••••${token.slice(-4)}` : '',
+          pixel_id: map.meta_pixel_id || '',
+          last_synced_at: map.meta_ads_last_synced_at || '',
+          last_error: map.meta_ads_last_error || ''
+        });
+      }
+
+      if (method === 'PUT' && route === '/admin/meta-ads/config') {
+        const body = await readJsonBody(req);
+        if (body.ad_account_id !== undefined) {
+          await upsertSetting('meta_ad_account_id', normalizeMetaAdAccountId(body.ad_account_id));
+        }
+        if (body.pixel_id !== undefined) {
+          await upsertSetting('meta_pixel_id', String(body.pixel_id || '').trim());
+        }
+        if (body.clear_token) {
+          await upsertSetting('meta_ads_access_token', '');
+          await upsertSetting('meta_ads_last_error', '');
+        } else if (body.access_token && String(body.access_token).trim()) {
+          await upsertSetting('meta_ads_access_token', String(body.access_token).trim());
+          await upsertSetting('meta_ads_last_error', '');
+        }
+        return json({ ok: true });
+      }
+
+      if (method === 'POST' && route === '/admin/meta-ads/test') {
+        const body = await readJsonBody(req);
+        const map = await getSettingsMap();
+        const actId = normalizeMetaAdAccountId(body?.ad_account_id || map.meta_ad_account_id || '');
+        const token = String(
+          body?.access_token || map.meta_ads_access_token || Deno.env.get('META_ADS_ACCESS_TOKEN') || ''
+        ).trim();
+
+        if (!actId || !token) {
+          return json(
+            { error: 'Please enter both your Meta Ad Account ID (act_...) and Access Token.' },
+            400
+          );
+        }
+
+        try {
+          const accUrl = `https://graph.facebook.com/v21.0/${encodeURIComponent(actId)}?fields=id,name,currency,account_status,amount_spent&access_token=${encodeURIComponent(token)}`;
+          const account = await fetchMetaGraphJson(accUrl);
+          await upsertSetting('meta_ads_last_error', '');
+          return json({
+            ok: true,
+            account: {
+              id: account.id,
+              name: account.name || actId,
+              currency: account.currency || 'INR',
+              status: account.account_status,
+              amountSpent: Number(account.amount_spent || 0) / 100
+            },
+            message: `Connected cleanly to Meta Ad Account "${account.name || actId}" (${account.currency || 'INR'}).`
+          });
+        } catch (err: any) {
+          const msg = err?.message || 'Could not reach Meta Marketing API';
+          await upsertSetting('meta_ads_last_error', msg);
+          return json({ error: msg }, 400);
+        }
+      }
+
+      if (method === 'GET' && route === '/admin/meta-ads/insights') {
+        const map = await getSettingsMap();
+        const actId = normalizeMetaAdAccountId(map.meta_ad_account_id || '');
+        const token = String(
+          map.meta_ads_access_token || Deno.env.get('META_ADS_ACCESS_TOKEN') || ''
+        ).trim();
+        const allowedPresets = new Set([
+          'today',
+          'yesterday',
+          'last_7d',
+          'last_14d',
+          'last_30d',
+          'this_month',
+          'maximum'
+        ]);
+        const rawPreset = String(url.searchParams.get('preset') || 'last_7d');
+        const preset = allowedPresets.has(rawPreset) ? rawPreset : 'last_7d';
+
+        if (!actId || !token) {
+          return json({
+            connected: false,
+            preset,
+            ad_account_id: actId,
+            has_token: Boolean(token),
+            pixel_id: map.meta_pixel_id || '',
+            today: parseMetaInsightRow(),
+            range: parseMetaInsightRow(),
+            daily: [],
+            campaigns: []
+          });
+        }
+
+        try {
+          const insightFields = 'spend,impressions,reach,clicks,ctr,cpc,cpm,actions,action_values';
+          const encTok = encodeURIComponent(token);
+          const encAct = encodeURIComponent(actId);
+
+          const [accData, todayData, rangeData, dailyData, campInsightData, campListData] =
+            await Promise.all([
+              fetchMetaGraphJson(
+                `https://graph.facebook.com/v21.0/${encAct}?fields=id,name,currency,account_status,amount_spent&access_token=${encTok}`
+              ),
+              fetchMetaGraphJson(
+                `https://graph.facebook.com/v21.0/${encAct}/insights?date_preset=today&fields=${insightFields}&access_token=${encTok}`
+              ),
+              fetchMetaGraphJson(
+                `https://graph.facebook.com/v21.0/${encAct}/insights?date_preset=${preset}&fields=${insightFields}&access_token=${encTok}`
+              ),
+              fetchMetaGraphJson(
+                `https://graph.facebook.com/v21.0/${encAct}/insights?date_preset=${preset}&time_increment=1&fields=spend,impressions,clicks&limit=60&access_token=${encTok}`
+              ),
+              fetchMetaGraphJson(
+                `https://graph.facebook.com/v21.0/${encAct}/insights?date_preset=${preset}&level=campaign&fields=campaign_id,campaign_name,${insightFields}&limit=30&access_token=${encTok}`
+              ),
+              fetchMetaGraphJson(
+                `https://graph.facebook.com/v21.0/${encAct}/campaigns?fields=id,name,effective_status,daily_budget,lifetime_budget,objective&limit=30&access_token=${encTok}`
+              )
+            ]);
+
+          const today = parseMetaInsightRow(todayData?.data?.[0] || {});
+          const range = parseMetaInsightRow(rangeData?.data?.[0] || {});
+          const daily = (dailyData?.data || []).map((d: any) => ({
+            date: d.date_start,
+            label: String(d.date_start || '').slice(5),
+            spend: round2(Number(d.spend || 0)),
+            impressions: Math.round(Number(d.impressions || 0)),
+            clicks: Math.round(Number(d.clicks || 0))
+          }));
+
+          const campMetaById = new Map<string, any>();
+          for (const c of campListData?.data || []) {
+            campMetaById.set(String(c.id), c);
+          }
+          const campInsightById = new Map<string, any>();
+          for (const ci of campInsightData?.data || []) {
+            campInsightById.set(String(ci.campaign_id), ci);
+          }
+
+          const allIds = new Set<string>([...campMetaById.keys(), ...campInsightById.keys()]);
+          const campaigns = Array.from(allIds)
+            .map((cid) => {
+              const meta = campMetaById.get(cid) || {};
+              const ins = campInsightById.get(cid) || {};
+              const parsed = parseMetaInsightRow(ins);
+              return {
+                id: cid,
+                name: ins.campaign_name || meta.name || `Campaign ${cid}`,
+                status: meta.effective_status || 'UNKNOWN',
+                objective: meta.objective || '',
+                dailyBudget: meta.daily_budget ? round2(Number(meta.daily_budget) / 100) : 0,
+                lifetimeBudget: meta.lifetime_budget ? round2(Number(meta.lifetime_budget) / 100) : 0,
+                ...parsed
+              };
+            })
+            .sort((a, b) => b.spend - a.spend || b.impressions - a.impressions);
+
+          const syncedAt = new Date().toISOString();
+          await upsertSetting('meta_ads_last_synced_at', syncedAt);
+          await upsertSetting('meta_ads_last_error', '');
+
+          return json({
+            connected: true,
+            preset,
+            ad_account_id: actId,
+            pixel_id: map.meta_pixel_id || '',
+            last_synced_at: syncedAt,
+            account: {
+              id: accData.id || actId,
+              name: accData.name || actId,
+              currency: accData.currency || 'INR',
+              status: accData.account_status,
+              lifetimeSpent: round2(Number(accData.amount_spent || 0) / 100)
+            },
+            today,
+            range,
+            daily,
+            campaigns
+          });
+        } catch (err: any) {
+          const msg = err?.message || 'Could not load Meta Ads insights';
+          await upsertSetting('meta_ads_last_error', msg);
+          return json({
+            connected: true,
+            error: msg,
+            preset,
+            ad_account_id: actId,
+            has_token: true,
+            pixel_id: map.meta_pixel_id || '',
+            today: parseMetaInsightRow(),
+            range: parseMetaInsightRow(),
+            daily: [],
+            campaigns: []
+          });
+        }
       }
     }
 

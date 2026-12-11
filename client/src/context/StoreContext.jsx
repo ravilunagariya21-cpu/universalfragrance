@@ -152,6 +152,33 @@ export function StoreProvider({ children }) {
     refreshCatalog();
   }, [refreshCatalog]);
 
+  useEffect(() => {
+    const pixelId = String(settings?.meta_pixel_id || '').trim();
+    if (!pixelId || typeof window === 'undefined') return;
+    if (window.location.pathname.startsWith('/admin')) return;
+    if (window.fbq && window.__ufPixelLoaded === pixelId) return;
+
+    if (!window.fbq) {
+      const f = function (...args) {
+        if (f.callMethod) f.callMethod(...args);
+        else f.queue.push(args);
+      };
+      f.push = f;
+      f.loaded = true;
+      f.version = '2.0';
+      f.queue = [];
+      window.fbq = f;
+      window._fbq = f;
+      const script = document.createElement('script');
+      script.async = true;
+      script.src = 'https://connect.facebook.net/en_US/fbevents.js';
+      document.head.appendChild(script);
+    }
+    window.__ufPixelLoaded = pixelId;
+    window.fbq('init', pixelId);
+    window.fbq('track', 'PageView');
+  }, [settings?.meta_pixel_id]);
+
   const setCustomerSession = useCallback((token, customerObj) => {
     setCustomerToken(token || '');
     setCustomer(customerObj || null);

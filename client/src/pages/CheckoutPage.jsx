@@ -189,6 +189,12 @@ export function CheckoutPage() {
       setConfirmedOrder(data.order);
       setConfirmedAccount(data.account || null);
       setConfirmedInvoice(data.invoice || null);
+      if (typeof window.fbq === 'function' && data.order?.total) {
+        window.fbq('track', 'Purchase', {
+          value: Number(data.order.total || 0),
+          currency: 'INR'
+        });
+      }
       if (data.account?.token && data.account?.customer) {
         setCustomerSession(data.account.token, data.account.customer);
       }

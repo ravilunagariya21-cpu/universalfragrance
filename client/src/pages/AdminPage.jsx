@@ -17,6 +17,7 @@ import { ErpStocksView } from '../components/admin/erp/ErpStocksView';
 import { ErpPackScanView } from '../components/admin/erp/ErpPackScanView';
 import { ErpInvoicesView } from '../components/admin/erp/ErpInvoicesView';
 import { ErpAnalyticsView } from '../components/admin/erp/ErpAnalyticsView';
+import { ErpMetaAdsView } from '../components/admin/erp/ErpMetaAdsView';
 import { ErpLabelsView } from '../components/admin/erp/ErpLabelsView';
 import { ErpLogsView } from '../components/admin/erp/ErpLogsView';
 import { ErpBackupSettingsView } from '../components/admin/erp/ErpBackupSettingsView';
@@ -32,6 +33,7 @@ const VIEW_META = {
   scanner: ['Pack & Scan', 'Scan QR or Barcode with camera or scanner gun to auto-deduct stock'],
   invoices: ['Invoice Generator', 'Create website, offline & marketplace GST invoices with live sync'],
   sales: ['Sales Analytics', 'Website + Amazon/Flipkart/Meesho/Offline revenue & top fragrances'],
+  meta_ads: ['Meta Ads Marketing', 'Live Facebook & Instagram ad spend, today spend, views, clicks & ROAS'],
   labels: ['QR & Barcode Labels', 'Generate & print scannable Code-128 & QR product labels'],
   logs: ['Stock Ledger', 'Complete Supabase audit trail of packs, website orders, sales & restocks'],
   orders: ['Website Orders & Logistics', 'Track live store orders, courier AWB & bulk dispatch status'],
@@ -51,6 +53,7 @@ const ERP_NAV_ITEMS = [
   { id: 'scanner', icon: '⌖', label: 'Pack & Scan', pill: 'Live' },
   { id: 'invoices', icon: '▤', label: 'Invoices' },
   { id: 'sales', icon: '◔', label: 'Sales Analytics' },
+  { id: 'meta_ads', icon: '◎', label: 'Meta Ads' },
   { id: 'labels', icon: '▦', label: 'QR & Barcodes' },
   { id: 'logs', icon: '☰', label: 'Stock Ledger' }
 ];
@@ -98,12 +101,17 @@ export function AdminPage() {
   const [erpSettings, setErpSettings] = useState({
     bizName: 'Universal Fragrance',
     bizAddress: '',
+    bizState: '',
     bizPhone: '',
     bizTaxId: '',
     currency: '₹',
     defaultTax: 18,
     nextInvoiceSeq: 1001
   });
+  const [metaAdsConfig, setMetaAdsConfig] = useState({});
+  const [metaAdsData, setMetaAdsData] = useState(null);
+  const [metaPreset, setMetaPreset] = useState('last_7d');
+  const [metaLoading, setMetaLoading] = useState(false);
 
   // Shared interactive state across ERP tabs
   const [packSession, setPackSession] = useState([]);
@@ -118,6 +126,27 @@ export function AdminPage() {
     setErpTheme(next);
     localStorage.setItem('uf_erp_theme', next);
   };
+
+  const loadMetaAds = useCallback(
+    async (preset = 'last_7d') => {
+      if (!token) return;
+      setMetaLoading(true);
+      try {
+        const headers = { Authorization: `Bearer ${token}` };
+        const [cfgRes, insRes] = await Promise.all([
+          fetch('/api/admin/meta-ads/config', { headers }),
+          fetch(`/api/admin/meta-ads/insights?preset=${encodeURIComponent(preset)}`, { headers })
+        ]);
+        if (cfgRes.ok) setMetaAdsConfig(await cfgRes.json());
+        if (insRes.ok) setMetaAdsData(await insRes.json());
+      } catch (err) {
+        console.error('Meta Ads load error', err);
+      } finally {
+        setMetaLoading(false);
+      }
+    },
+    [token]
+  );
 
   const loadAdminData = useCallback(async () => {
     if (!token) return;
@@ -161,10 +190,11 @@ export function AdminPage() {
       setStockLogs(erpData.logs || []);
       setWebsiteOrdersErp(erpData.websiteOrders || []);
       if (erpData.erpSettings) setErpSettings(erpData.erpSettings);
+      loadMetaAds('last_7d');
     } catch (err) {
       console.error('Admin/ERP load error', err);
     }
-  }, [token]);
+  }, [token, loadMetaAds]);
 
   useEffect(() => {
     loadAdminData();
@@ -465,6 +495,7 @@ export function AdminPage() {
                   skus={skus}
                   invoices={erpInvoices}
                   websiteOrders={websiteOrdersErp}
+                  metaAdsData={metaAdsData}
                   currency={currency}
                   onNavigate={handleNavigate}
                   onOpenRestock={(sku) => setRestockTarget(sku)}
@@ -523,6 +554,24 @@ export function AdminPage() {
                   invoices={erpInvoices}
                   websiteOrders={websiteOrdersErp}
                   currency={currency}
+                />
+              )}
+
+              {activeView === 'meta_ads' && (
+                <ErpMetaAdsView
+                  metaConfig={metaAdsConfig}
+                  metaData={metaAdsData}
+                  metaPreset={metaPreset}
+                  metaLoading={metaLoading}
+                  websiteOrders={websiteOrdersErp}
+                  currency={currency}
+                  token={token}
+                  onSelectPreset={(nextPreset) => {
+                    setMetaPreset(nextPreset);
+                    loadMetaAds(nextPreset);
+                  }}
+                  onRefreshMeta={loadMetaAds}
+                  showToast={showToast}
                 />
               )}
 
